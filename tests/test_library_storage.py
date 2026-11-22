@@ -187,6 +187,27 @@ class FranchiseEditingTests(unittest.TestCase):
             entries = load_catalog(catalog)
             self.assertEqual(entries[0]["aliases"], ["Alias One", "Alias Two"])
 
+    def test_renaming_seeded_franchise_keeps_old_name_as_alias(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            catalog = Path(temporary) / "catalog.json"
+            seed = Path(temporary) / "seed.json"
+            seed.write_text(json.dumps({
+                "entries": [{
+                    "name": "Seeded Franchise",
+                    "type": "Anime / Manga",
+                    "aliases": []
+                }]
+            }), encoding="utf-8")
+            load_catalog(catalog, seed)
+            update_franchise(
+                catalog, "Seeded Franchise", "Renamed Franchise",
+                "Anime / Manga", [], seed
+            )
+            entries = load_catalog(catalog, seed)
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]["name"], "Renamed Franchise")
+            self.assertIn("Seeded Franchise", entries[0]["aliases"])
+
     def test_alias_cannot_collide_with_another_franchise(self):
         with tempfile.TemporaryDirectory() as temporary:
             catalog = Path(temporary) / "catalog.json"
