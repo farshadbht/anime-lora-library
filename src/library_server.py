@@ -1099,11 +1099,13 @@ def open_archive_folder(folder_name="", entry_id=None):
     """Open a managed archive or an externally registered model folder."""
     if entry_id:
         entry = _find_library_entry(entry_id)
-        if entry is None:
-            raise ValueError("The selected library entry was not found.")
-        target = resolve_entry_storage_path(entry, DOWNLOADS)
-        if not target.is_dir():
-            target = target.parent
+        if entry is not None:
+            target = resolve_entry_storage_path(entry, DOWNLOADS)
+            if not target.is_dir():
+                target = target.parent
+        else:
+            # A managed archive can remain after its library entry is removed.
+            target = validate_archive_folder(folder_name)
     else:
         matches = []
         entries = _library_entries() if LIBRARY_PATH.is_file() else []
