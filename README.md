@@ -97,6 +97,8 @@ anime-lora-library/
 ├── installer/
 │   ├── AnimeLoRALibrary.iss
 │   └── MigrateData.ps1
+├── data/
+│   └── franchise_catalog_seed.json
 ├── scripts/
 │   └── build_windows.ps1
 ├── src/
@@ -114,6 +116,11 @@ anime-lora-library/
 │   ├── offline_site.py
 │   ├── organizer.py
 │   └── page_extractor.py
+├── tests/
+│   ├── test_api_key_settings.py
+│   ├── test_app_paths.py
+│   ├── test_library_storage.py
+│   └── test_regressions.py
 ├── requirements.txt
 ├── requirements-build.txt
 └── README.md
