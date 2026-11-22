@@ -626,7 +626,8 @@ class OpenModelFolderTests(unittest.TestCase):
             self.assertIn("Open LoRA Folder", page)
             self.assertIn('const MODEL_FOLDER = "Fixture Character";', page)
             self.assertIn('fetch("/open-folder"', page)
-            self.assertIn('href="../index.html"', page)
+            self.assertIn('href="/downloads/index.html"', page)
+            self.assertIn("const MODEL_ENTRY_ID = null;", page)
 
     def test_open_archive_folder_opens_only_a_validated_archive(self):
         with tempfile.TemporaryDirectory() as temporary:
