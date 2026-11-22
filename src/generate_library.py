@@ -84,7 +84,8 @@ def get_model_info(folder, character=None):
                 if base and base not in checkpoints:
                     checkpoints.append(base)
 
-    artist = data.get("creator", {}).get("username", "Unknown")
+    creator = data.get("creator") or {}
+    artist = creator.get("username", "Unknown") if isinstance(creator, dict) else str(creator)
 
     return checkpoints, artist, data
 
