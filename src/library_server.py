@@ -31,7 +31,8 @@ from download_jobs import DownloadJobManager
 from library_storage import (
     configured_download_directory, canonical_library_file,
     migrate_library_index, resolve_entry_storage_path,
-    scan_import_folder, find_import_duplicates, checkpoint_paths_for_entry
+    scan_import_folder, find_import_duplicates, checkpoint_paths_for_entry,
+    find_civitai_asset_duplicates
 )
 from external_model_page import generate_external_model_page
 
@@ -285,6 +286,25 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
 
     if not versions:
         raise ValueError("No model versions were returned by Civitai.")
+
+    if download_options["model_files"]:
+        civitai_files = [
+            model_file
+            for version in versions
+            for model_file in version.get("files", [])
+            if isinstance(model_file, dict)
+        ]
+        file_duplicates = find_civitai_asset_duplicates(
+            civitai_files, library, DOWNLOADS
+        )
+        if file_duplicates:
+            first = file_duplicates[0]
+            raise ValueError(
+                "A checkpoint with identical SHA-256 content is already registered "
+                f"under {first.get('franchise') or 'another franchise'} "
+                f"({first.get('filename') or 'matching file'}). "
+                "The new model was not downloaded."
+            )
 
     # All model archives belong to the selected application directory.
     download_directory = DOWNLOADS
