@@ -334,5 +334,77 @@ class NestedArchiveDiscoveryTests(unittest.TestCase):
             self.assertEqual(result["candidates"][0]["file_count"], 2)
 
 
+class StorageMigrationAndHealthTests(unittest.TestCase):
+    def test_storage_change_pins_existing_entries_and_tracks_both_roots(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            old_root = base / "old-downloads"
+            old_model = old_root / "Existing Model"
+            old_model.mkdir(parents=True)
+            new_root = base / "new-downloads"
+            settings_path = base / "config" / "settings.json"
+            settings_path.parent.mkdir(parents=True)
+            settings_path.write_text(json.dumps({
+                "download_directory": str(old_root),
+                "managed_download_directories": [str(old_root)]
+            }), encoding="utf-8")
+            library_path = base / "config" / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{
+                    "name": "Example",
+                    "characters": [{"name": "Existing Model", "folder": "Existing Model"}]
+                }]
+            }), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "SETTINGS_PATH", settings_path),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "DOWNLOADS", old_root),
+                patch.object(library_generator, "ROOT", old_root),
+                patch.object(library_generator, "CONFIG", library_path),
+                patch.object(library_server_module, "generate"),
+                patch.object(library_server_module, "refresh_offline_pages"),
+            ):
+                result = library_server_module.update_storage_directory(str(new_root))
+
+            saved_library = json.loads(library_path.read_text(encoding="utf-8"))
+            entry = saved_library["anime"][0]["characters"][0]
+            saved_settings = json.loads(settings_path.read_text(encoding="utf-8"))
+            self.assertEqual(result["download_directory"], str(new_root.resolve()))
+            self.assertEqual(entry["storage_path"], str(old_model.resolve()))
+            self.assertTrue(entry["id"])
+            self.assertIn(str(old_root.resolve()), saved_settings["managed_download_directories"])
+            self.assertIn(str(new_root.resolve()), saved_settings["managed_download_directories"])
+            self.assertTrue(new_root.is_dir())
+
+    def test_health_check_reports_missing_external_checkpoint(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            model_folder = base / "external-model"
+            model_folder.mkdir()
+            library_path = base / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{
+                    "name": "Example",
+                    "characters": [{
+                        "id": "entry",
+                        "name": "External Model",
+                        "storage_path": str(model_folder),
+                        "checkpoint_files": ["missing.safetensors"]
+                    }]
+                }]
+            }), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "DOWNLOADS", base / "downloads"),
+            ):
+                result = library_server_module.library_health_check()
+
+            self.assertEqual(result["checked_entries"], 1)
+            self.assertEqual(result["issue_count"], 1)
+            self.assertEqual(result["issues"][0]["issue"], "missing_checkpoint")
+
+
 if __name__ == "__main__":
     unittest.main()
