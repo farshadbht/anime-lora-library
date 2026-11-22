@@ -40,7 +40,8 @@ def _recursive_checkpoint_files(directory):
     return sorted(
         (
             path for path in Path(directory).rglob("*")
-            if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
+            if not path.is_symlink() and path.is_file()
+            and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
         ),
         key=lambda item: str(item).casefold()
     )
@@ -51,7 +52,8 @@ def _checkpoint_files(directory):
         return sorted(
             (
                 item for item in Path(directory).iterdir()
-                if item.is_file() and item.suffix.casefold() in CHECKPOINT_EXTENSIONS
+                if not item.is_symlink() and item.is_file()
+                and item.suffix.casefold() in CHECKPOINT_EXTENSIONS
             ),
             key=lambda item: item.name.casefold()
         )
@@ -60,7 +62,13 @@ def _checkpoint_files(directory):
 
 
 def _candidate(root, model_folder, files, group_kind):
+    resolved_root = Path(root).resolve(strict=True)
     resolved_files = [Path(item).resolve(strict=True) for item in files]
+    for resolved_file in resolved_files:
+        try:
+            resolved_file.relative_to(resolved_root)
+        except ValueError as error:
+            raise ValueError("A checkpoint resolves outside the selected import folder.") from error
     identity = "\n".join(canonical_path(item) for item in resolved_files)
     key = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
     total_size = 0
