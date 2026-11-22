@@ -1,6 +1,7 @@
 """Thread-safe background download jobs for the desktop application."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from datetime import datetime, timezone
 from threading import RLock
 from uuid import uuid4
 
@@ -26,9 +27,7 @@ class DownloadJobManager:
                 "stage": "queued",
                 "message": "Waiting for the download worker...",
                 "progress_percent": 0,
-                "created_at": __import__("datetime").datetime.now(
-                    __import__("datetime").timezone.utc
-                ).isoformat(),
+                "created_at": datetime.now(timezone.utc).isoformat(),
                 "result": None,
                 "error": None
             }
@@ -92,10 +91,15 @@ class DownloadJobManager:
                 "error": str(error)
             })
         else:
+            error_count = result.get("errors", 0) if isinstance(result, dict) else 0
+            message = (
+                f"Download finished with {error_count} error(s)."
+                if error_count else "Download completed successfully."
+            )
             self._update(job_id, {
                 "status": "completed",
                 "stage": "completed",
-                "message": "Download completed successfully.",
+                "message": message,
                 "progress_percent": 100,
                 "asset_progress_percent": 100,
                 "eta_seconds": 0,
