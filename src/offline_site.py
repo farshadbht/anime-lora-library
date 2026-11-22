@@ -565,6 +565,9 @@ footer {{
 
 const MODEL_FOLDER = {model_folder_name};
 const MODEL_ENTRY_ID = {model_entry_id};
+if (window.location.protocol === "file:") {{
+    document.querySelector(".back-button").href = "../index.html";
+}}
 
 async function openModelFolder(button) {{
     const originalText = button.textContent;
