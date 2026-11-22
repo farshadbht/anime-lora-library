@@ -65,4 +65,27 @@ foreach ($folder in @("config", "downloads", "logs")) {
     Write-Host "$folder : copied $copied files; skipped $skipped existing files."
 }
 
+# Library entries and settings can contain absolute paths rooted in the old install folder.
+# Rewrite only references to that old root; external model folders remain untouched.
+$SourceJsonPath = $SourceRoot.Replace('\\', '\\\\')
+$TargetJsonPath = $TargetRoot.Replace('\\', '\\\\')
+$SourceForwardPath = $SourceRoot.Replace('\\', '/')
+$TargetForwardPath = $TargetRoot.Replace('\\', '/')
+$Utf8NoBom = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
+
+foreach ($relativeFile in @("config\\settings.json", "config\\library.json")) {
+    $filePath = Join-Path $TargetRoot $relativeFile
+    if (!(Test-Path -LiteralPath $filePath -PathType Leaf)) {
+        continue
+    }
+
+    $original = [System.IO.File]::ReadAllText($filePath)
+    $updated = $original.Replace($SourceJsonPath, $TargetJsonPath)
+    $updated = $updated.Replace($SourceForwardPath, $TargetForwardPath)
+    if ($updated -ne $original) {
+        [System.IO.File]::WriteAllText($filePath, $updated, $Utf8NoBom)
+        Write-Host "Updated migrated paths in: $relativeFile"
+    }
+}
+
 Write-Host "Migration completed."
