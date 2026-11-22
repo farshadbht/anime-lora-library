@@ -91,6 +91,9 @@ def get_model_info(folder, character=None):
 
 def generate():
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
+    settings_path = PROJECT_ROOT / "config" / "settings.json"
+    settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
+    download_directory = str(ROOT)
     catalog_path = PROJECT_ROOT / "config" / "franchise_catalog.json"
     catalog_seed_path = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
     franchise_catalog = load_catalog(
@@ -495,6 +498,14 @@ footer {
 .franchise-card strong{display:block;color:#e0d0f5;font-size:13px;margin-bottom:7px}
 .franchise-card span{color:#999;font-size:11px}.franchise-card .franchise-count{float:right;color:#c9a7ff}
 .catalog-search{width:100%;margin-bottom:11px}
+.storage-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px}
+.storage-row input,.import-footer input,.import-footer select{min-width:0;padding:11px;background:#17171d;border:1px solid #494956;border-radius:6px;color:#eee;font-size:12px}
+.import-footer{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,1fr) auto;gap:9px;margin-top:14px}
+.import-candidate{display:flex;align-items:center;gap:10px;padding:11px;background:#20202a;border:1px solid #383842;border-radius:7px}
+.import-candidate input{width:17px;height:17px}.import-candidate-main{min-width:0;flex:1}.import-candidate strong{display:block;overflow-wrap:anywhere}.import-candidate small{display:block;color:#999;margin-top:4px}
+.import-candidate.duplicate{border-color:#8b5c35}.import-candidate .duplicate-label{color:#e5b47a}
+.franchise-card{position:relative;padding-right:85px}.franchise-edit{position:absolute;right:10px;top:10px;padding:6px 9px;background:#393044;color:#e2d1fa;font-size:10px}
+@media(max-width:650px){.storage-row,.import-footer{grid-template-columns:1fr}.import-candidate{align-items:flex-start}.franchise-card{padding-right:13px}.franchise-edit{position:static;margin-top:8px}}
 @media(max-width:900px){.workspace{grid-template-columns:1fr}.manage-nav{position:static;grid-template-columns:repeat(4,minmax(0,1fr))}.manage-nav button{justify-content:center;padding:10px 5px}.manage-nav .nav-label{display:none}.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.inventory-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.inventory-card img,.inventory-card-placeholder{height:105px}}
 
@@ -523,6 +534,7 @@ footer {
         <button type="button" data-view="characters"><span class="nav-icon">▣</span><span class="nav-label">Characters</span></button>
         <button type="button" data-view="franchises"><span class="nav-icon">◈</span><span class="nav-label">Franchises</span></button>
         <button type="button" data-view="archives"><span class="nav-icon">▤</span><span class="nav-label">Archives</span></button>
+        <button type="button" data-view="import"><span class="nav-icon">⇧</span><span class="nav-label">Import</span></button>
       </nav>
       <div class="workspace-content">
         <section class="view-section active" id="view-overview">
@@ -533,7 +545,14 @@ footer {
             <div class="overview-stat"><strong>__ARCHIVE_COUNT__</strong><span>Downloaded archives</span></div>
             <div class="overview-stat"><strong>__UNASSIGNED_COUNT__</strong><span>Archives outside library</span></div>
           </div>
-          <div class="overview-note"><strong>Quick guide</strong><br>Characters lets you browse the collection and open character pages. Franchises shows your unified source catalog. Archives contains restore and permanent-delete controls. Removing a character from the library never deletes its downloaded archive.</div>
+          <div class="overview-note"><strong>Quick guide</strong><br>Characters lets you browse the collection and open character pages. Franchises shows your unified source catalog. Archives contains restore and permanent-delete controls. Import registers existing folders without moving their files.</div>
+          <section class="panel" style="margin-top:16px"><h2>Managed download location</h2><p class="panel-description">New Civitai downloads are saved here. Existing library entries keep their current locations when this setting changes.</p>
+            <div class="storage-row"><input id="download-directory" type="text" value="__DOWNLOAD_DIRECTORY__" placeholder="C:\\Models\\AnimeLoRA"><button class="restore-button" id="save-storage-button" type="button">Save Location</button></div>
+            <div class="status" id="storage-status">Current managed download location.</div>
+          </section>
+          <section class="panel"><h2>Library health</h2><p class="panel-description">Check registered folders and checkpoint references. This scan never moves or deletes files.</p>
+            <button class="restore-button" id="health-check-button" type="button">Run Health Check</button><div class="status" id="health-status">No health check has been run in this session.</div>
+          </section>
         </section>
         <section class="view-section" id="view-characters">
           <h2 class="overview-heading">Character collection</h2>
@@ -550,8 +569,24 @@ footer {
           </section>
         </section>
         <section class="view-section" id="view-franchises">
-          <h2 class="overview-heading">Franchise &amp; source catalog</h2><p class="panel-description">Your unified catalog across anime, games, movies, books, comics, and other sources.</p>
+          <h2 class="overview-heading">Franchise &amp; source catalog</h2><p class="panel-description">Edit franchise names, types and aliases. Renaming a franchise also updates its library section.</p>
+          <button class="restore-button" type="button" id="create-franchise-button" style="margin-bottom:12px">＋ Create Franchise</button>
           <input class="catalog-search" type="search" id="franchise-search" placeholder="Find a franchise or alias..."><div class="franchise-grid" id="franchise-grid"></div><div class="inventory-empty" id="franchise-empty" hidden>No matching franchises.</div>
+          <div class="status" id="franchise-status">Use Edit on a franchise card to change its name, type or aliases.</div>
+        </section>
+        <section class="view-section" id="view-import">
+          <h2 class="overview-heading">Import existing LoRAs</h2>
+          <p class="panel-description">Register existing model folders without copying, moving, renaming or modifying their source files. Enter a local folder path and scan it first.</p>
+          <section class="panel">
+            <div class="storage-row"><input id="import-folder" type="text" placeholder="C:\\Models\\My LoRAs"><button class="restore-button" id="scan-import-button" type="button">Scan Folder</button></div>
+            <div class="status" id="import-status">Folder scanning is local. Root-level loose checkpoints become individual entries; checkpoint files grouped inside a child model folder become one entry.</div>
+            <div id="import-candidates" style="display:grid;gap:8px;margin-top:12px"></div>
+            <div class="import-footer" id="import-footer" hidden>
+              <input id="import-franchise" type="text" placeholder="Franchise / source name">
+              <select id="import-franchise-type"><option value="">Choose type if creating a new franchise...</option>__FRANCHISE_TYPE_OPTIONS__</select>
+              <button class="move-button" id="import-selected-button" type="button">Import Selected</button>
+            </div>
+          </section>
         </section>
         <section class="view-section" id="view-archives">
           <h2 class="overview-heading">Archives &amp; trash</h2>
@@ -616,14 +651,97 @@ inventorySearch.addEventListener("input",()=>{inventoryPage=0;renderInventory();
 inventoryFranchise.addEventListener("change",()=>{inventoryPage=0;renderInventory();});renderInventory();
 
 const franchiseGrid=document.getElementById("franchise-grid"), franchiseEmpty=document.getElementById("franchise-empty");
+async function editFranchise(item){
+ const name=window.prompt("Franchise name:",item.name);if(name===null)return;
+ const type=window.prompt("Franchise type:",item.type);if(type===null)return;
+ const aliasesText=window.prompt("Aliases, separated by commas:",(item.aliases||[]).join(", "));if(aliasesText===null)return;
+ const status=document.getElementById("franchise-status");
+ try{const response=await fetch("/edit-franchise",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({current_name:item.name,name,type,aliases:aliasesText.split(",").map(value=>value.trim()).filter(Boolean)})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Update failed.");
+ status.textContent="Updated "+result.franchise.name+". Refreshing...";setTimeout(()=>window.location.reload(),900);
+ }catch(error){status.textContent="ERROR: "+error.message;}
+}
 function renderFranchises(){
     const q=document.getElementById("franchise-search").value.trim().toLowerCase();
     const matches=franchiseData.filter(x=>[x.name,x.type,...(x.aliases||[])].join(" ").toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name));
     franchiseGrid.innerHTML="";
-    matches.forEach(x=>{const card=document.createElement("article");card.className="franchise-card";card.innerHTML='<span class="franchise-count">'+x.count+' characters</span><strong>'+escapeHtml(x.name)+'</strong><span>'+escapeHtml(x.type)+((x.aliases||[]).length?' · '+x.aliases.length+' aliases':'')+'</span>';franchiseGrid.appendChild(card);});
+    matches.forEach(x=>{const card=document.createElement("article");card.className="franchise-card";card.innerHTML='<span class="franchise-count">'+x.count+' characters</span><strong>'+escapeHtml(x.name)+'</strong><span>'+escapeHtml(x.type)+((x.aliases||[]).length?' · '+x.aliases.length+' aliases':'')+'</span><br><button type="button" class="franchise-edit">Edit</button>';card.querySelector("button").addEventListener("click",()=>editFranchise(x));franchiseGrid.appendChild(card);});
     franchiseEmpty.hidden=matches.length>0;
 }
 document.getElementById("franchise-search").addEventListener("input",renderFranchises);renderFranchises();
+
+
+// Managed storage location
+const storageInput=document.getElementById("download-directory");
+const storageButton=document.getElementById("save-storage-button");
+const storageStatus=document.getElementById("storage-status");
+storageButton.addEventListener("click",async()=>{
+ const download_directory=storageInput.value.trim();if(!download_directory)return;
+ storageButton.disabled=true;storageStatus.textContent="Saving location...";
+ try{const response=await fetch("/storage-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({download_directory})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not save location.");
+ storageInput.value=result.download_directory;storageStatus.textContent="Saved. New downloads will use this location. Existing files remain where they are.";
+ }catch(error){storageStatus.textContent="ERROR: "+error.message;}finally{storageButton.disabled=false;}
+});
+
+// Read-only library health scan
+document.getElementById("health-check-button").addEventListener("click",async event=>{
+ const button=event.currentTarget,status=document.getElementById("health-status");button.disabled=true;status.textContent="Checking registered folders and files...";
+ try{const response=await fetch("/library-health",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Health check failed.");
+ status.textContent=result.issue_count===0?"Healthy: "+result.checked_entries+" entries checked; no missing folders or checkpoint files found.":result.issue_count+" issue(s) found across "+result.checked_entries+" entries:\\n"+result.issues.map(item=>item.name+": "+item.issue+" — "+(item.path||item.details||"")).join("\\n");
+ }catch(error){status.textContent="ERROR: "+error.message;}finally{button.disabled=false;}
+});
+
+// External LoRA import review
+let importCandidates=[];
+const importFolder=document.getElementById("import-folder"),importStatus=document.getElementById("import-status");
+const importList=document.getElementById("import-candidates"),importFooter=document.getElementById("import-footer");
+const scanImportButton=document.getElementById("scan-import-button"),importSelectedButton=document.getElementById("import-selected-button");
+function formatBytes(bytes){if(bytes<1024)return bytes+" B";const units=["KB","MB","GB","TB"];let value=bytes/1024,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return value.toFixed(1)+" "+units[index];}
+scanImportButton.addEventListener("click",async()=>{
+ const folder=importFolder.value.trim();if(!folder)return;
+ scanImportButton.disabled=true;importStatus.textContent="Scanning folders...";importList.innerHTML="";importFooter.hidden=true;
+ try{const response=await fetch("/scan-import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({folder})});
+ const result=await response.json();if(!response.ok||!result.candidates)throw new Error(result.error||"Folder scan failed.");
+ importCandidates=result.candidates;importStatus.textContent=result.candidate_count+" model entry candidate(s), "+result.checkpoint_count+" checkpoint file(s), "+formatBytes(result.total_bytes)+". Review duplicates before importing.";
+ importCandidates.forEach(candidate=>{
+  const label=document.createElement("label");label.className="import-candidate"+(candidate.is_duplicate?" duplicate":"");
+  const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.value=candidate.candidate_key;checkbox.checked=!candidate.is_duplicate;checkbox.disabled=candidate.is_duplicate;
+  const main=document.createElement("span");main.className="import-candidate-main";
+  const title=document.createElement("strong");title.textContent=candidate.name;
+  const detail=document.createElement("small");detail.textContent=candidate.file_count+" checkpoint file(s) · "+formatBytes(candidate.total_bytes)+" · "+(candidate.group_kind==="loose_file"?"Loose checkpoint":"Model folder");
+  main.append(title,detail);
+  if(candidate.is_duplicate){const duplicate=document.createElement("small");duplicate.className="duplicate-label";duplicate.textContent="Duplicate: "+candidate.duplicates.map(item=>item.kind.replaceAll("_"," ")).join(", ");main.append(duplicate);}
+  label.append(checkbox,main);importList.appendChild(label);
+ });
+ importFooter.hidden=importCandidates.length===0;
+ }catch(error){importStatus.textContent="ERROR: "+error.message;importCandidates=[];}finally{scanImportButton.disabled=false;}
+});
+importSelectedButton.addEventListener("click",async()=>{
+ const folder=importFolder.value.trim(),anime=document.getElementById("import-franchise").value.trim();
+ const candidate_keys=Array.from(importList.querySelectorAll('input[type="checkbox"]:checked')).map(input=>input.value);
+ const franchise_type=document.getElementById("import-franchise-type").value;
+ if(!candidate_keys.length||!anime){importStatus.textContent="Select at least one non-duplicate entry and enter a franchise name.";return;}
+ importSelectedButton.disabled=true;importStatus.textContent="Registering selected models...";
+ try{const response=await fetch("/import-models",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({folder,candidate_keys,anime,franchise_type})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Import failed.");
+ importStatus.textContent=result.imported_count+" model(s) registered. "+result.skipped_count+" duplicate(s) skipped. Original files were not moved or modified. Refreshing...";
+ setTimeout(()=>window.location.reload(),1200);
+ }catch(error){importStatus.textContent="ERROR: "+error.message;}finally{importSelectedButton.disabled=false;}
+});
+
+// Franchise creation
+document.getElementById("create-franchise-button").addEventListener("click",async()=>{
+ const name=window.prompt("New franchise / source name:");if(!name)return;
+ const type=window.prompt("Type (Anime / Manga, Video Game, Movie, TV Series, Book / Novel, Comic, Original Work, Other):","Anime / Manga");if(!type)return;
+ const status=document.getElementById("franchise-status");
+ try{const response=await fetch("/create-franchise",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,type})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Creation failed.");
+ status.textContent="Created "+result.franchise.name+". Refreshing...";setTimeout(()=>window.location.reload(),900);
+ }catch(error){status.textContent="ERROR: "+error.message;}
+});
+
 
 const animeSelect = document.getElementById("remove-anime");
 const characterSelect = document.getElementById("remove-character");
@@ -890,6 +1008,11 @@ deleteForeverButton.addEventListener("click", async () => {
         .replace("__MANAGE_DATA__", manage_data)
         .replace("__ARCHIVE_DATA__", archive_data)
         .replace("__FRANCHISE_DATA__", franchise_manage_data)
+        .replace("__DOWNLOAD_DIRECTORY__", escape(download_directory, quote=True))
+        .replace("__FRANCHISE_TYPE_OPTIONS__", "".join(
+            f'<option value="{escape(kind, quote=True)}">{escape(kind)}</option>'
+            for kind in ("Anime / Manga", "Video Game", "Movie", "TV Series", "Book / Novel", "Comic", "Original Work", "Other")
+        ))
         .replace("__CHARACTER_COUNT__", str(sum(len(item["characters"]) for item in manage_entries)))
         .replace("__FRANCHISE_COUNT__", str(len(franchise_catalog)))
         .replace("__ARCHIVE_COUNT__", str(len(archived_models)))
