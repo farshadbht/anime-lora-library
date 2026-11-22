@@ -33,6 +33,18 @@ def server_already_running():
         return False
 
 
+class DesktopApi:
+    """Small native bridge for folder selection in the PyWebView desktop shell."""
+
+    def select_folder(self):
+        try:
+            selected = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+            return selected[0] if selected else ""
+        except Exception as error:
+            print(f"Folder picker failed: {error}")
+            return ""
+
+
 def main():
     print("Preparing Anime LoRA Library...")
 
@@ -75,7 +87,8 @@ def main():
             width=1400,
             height=900,
             min_size=(960, 640),
-            background_color="#17171d"
+            background_color="#17171d",
+            js_api=DesktopApi()
         )
 
         webview.start()
