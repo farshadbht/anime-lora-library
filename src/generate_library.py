@@ -67,7 +67,17 @@ def get_model_info(folder, character=None):
         embedded = (character or {}).get("metadata")
         if not isinstance(embedded, dict):
             embedded = {}
-        return embedded.get("baseModels", []), (embedded.get("creator") or {}).get("username", "Unknown"), embedded
+        checkpoints = embedded.get("baseModels", [])
+        if not isinstance(checkpoints, list):
+            checkpoints = []
+        if not checkpoints and character:
+            checkpoints = [
+                Path(value).name for value in character.get("checkpoint_files", [])
+                if isinstance(value, str)
+            ]
+        creator = embedded.get("creator") or {}
+        artist = creator.get("username", "Unknown") if isinstance(creator, dict) else str(creator)
+        return checkpoints, artist, embedded
 
     data = json.loads(metadata_path.read_text(encoding="utf-8"))
 
