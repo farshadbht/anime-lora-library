@@ -6,9 +6,15 @@ A Windows desktop application for discovering, downloading, organizing, and brow
 
 - Download models and their associated files from Civitai.
 - Organize downloaded models into a local library.
+- Register existing LoRA folders without copying, moving, renaming, or modifying their source files.
+- Automatically group checkpoints in model folders and keep loose checkpoint files as separate entries.
 - Browse model descriptions, versions, images, and generation metadata offline.
-- Search and manage characters in the local library.
-- Archive, restore, move, and permanently delete library entries.
+- Search, filter, remove, restore, and bulk-move library entries between franchises.
+- Create and edit franchises, manage aliases, and change franchise types.
+- Configure the managed download directory while preserving existing archive locations.
+- Detect duplicate models by canonical file path, Civitai model ID, and SHA-256 content where available.
+- Run a read-only library health check for missing folders and checkpoint files.
+- Archive, restore, move, and permanently delete managed library entries.
 - Desktop interface built with Python and PyWebView.
 
 ## Project Structure
@@ -22,11 +28,16 @@ anime-lora-library/
 │   ├── api.py
 │   ├── desktop_app.py
 │   ├── downloader.py
+│   ├── download_jobs.py
+│   ├── external_model_page.py
+│   ├── franchise_catalog.py
 │   ├── generate_library.py
 │   ├── inspect_model.py
 │   ├── library_server.py
+│   ├── library_storage.py
 │   ├── offline_site.py
 │   ├── organizer.py
+│   ├── page_extractor.py
 │   └── test_download.py
 ├── requirements.txt
 └── README.md
@@ -71,6 +82,12 @@ Add your Civitai API key through the application's configuration file:
 ```text
 config/settings.json
 ```
+
+The `download_directory` setting controls where newly downloaded model archives are stored. It can be a path relative to the application folder or an absolute Windows path. The Manage Library workspace also provides a control for changing this location.
+
+The library index is stored in `config/library.json`. On first launch, an existing legacy index at `downloads/library.json` is copied into the new location without overwriting an existing library index.
+
+Existing managed archives remain in their original locations when the download directory changes. Their paths are retained in the library, and previous managed download directories remain available for archive restore and deletion. Imported external folders are always registered in place; their source files are never moved or modified.
 
 **Never commit your API key or personal configuration files to GitHub.**
 
