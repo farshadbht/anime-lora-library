@@ -230,3 +230,83 @@ def find_import_duplicates(candidates, library, managed_root):
             duplicate_map[candidate["candidate_key"]] = matches
 
     return duplicate_map
+
+
+def configured_download_directory(project_root, settings):
+    """Resolve the configured managed-download directory safely."""
+    project_root = Path(project_root).resolve()
+    raw_value = (settings or {}).get("download_directory") or "downloads"
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        raise ValueError("The download directory must be a valid folder path.")
+    configured = Path(raw_value.strip()).expanduser()
+    if not configured.is_absolute():
+        configured = project_root / configured
+    resolved = configured.resolve(strict=False)
+    resolved.mkdir(parents=True, exist_ok=True)
+    if not resolved.is_dir():
+        raise ValueError("The configured download location is not a directory.")
+    return resolved
+
+
+def canonical_library_file(project_root):
+    """Keep the library index with application configuration, not model storage."""
+    return Path(project_root).resolve() / "config" / "library.json"
+
+
+def resolve_entry_storage_path(entry, managed_root):
+    """Resolve a library entry's folder without assuming it lives under downloads."""
+    stored = entry.get("storage_path")
+    if isinstance(stored, str) and stored.strip():
+        return Path(stored).expanduser().resolve(strict=False)
+    folder = entry.get("folder")
+    if not isinstance(folder, str) or not folder.strip():
+        raise ValueError("The library entry has no storage location.")
+    candidate = Path(folder).expanduser()
+    if candidate.is_absolute():
+        return candidate.resolve(strict=False)
+    return (Path(managed_root) / candidate).resolve(strict=False)
+
+
+def migrate_library_index(old_path, new_path):
+    """Copy the legacy library index once; never overwrite an existing new index."""
+    old_path = Path(old_path)
+    new_path = Path(new_path)
+    if new_path.exists():
+        return False
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    if old_path.is_file():
+        payload = json.loads(old_path.read_text(encoding="utf-8"))
+    else:
+        payload = {"anime": []}
+    temporary = new_path.with_suffix(new_path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    temporary.replace(new_path)
+    return True
+
+
+def checkpoint_paths_for_entry(entry, managed_root):
+    """Return checkpoint paths for an entry, supporting both legacy and imported rows."""
+    stored = entry.get("checkpoint_files")
+    if isinstance(stored, list) and stored:
+        root = resolve_entry_storage_path(entry, managed_root)
+        paths = []
+        for value in stored:
+            if not isinstance(value, str):
+                continue
+            path = Path(value)
+            if not path.is_absolute():
+                path = root / path
+            paths.append(path.resolve(strict=False))
+        return paths
+
+    root = resolve_entry_storage_path(entry, managed_root)
+    versions = root / "Versions"
+    if not versions.is_dir():
+        return []
+    return sorted(
+        path for path in versions.glob("*/Files/*")
+        if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
+    )
