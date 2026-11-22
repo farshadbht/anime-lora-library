@@ -9,6 +9,8 @@ from src.library_storage import (
     find_import_duplicates,
     resolve_entry_storage_path,
     scan_import_folder,
+    find_civitai_asset_duplicates,
+    sha256_file,
 )
 from src.franchise_catalog import (
     add_franchise,
@@ -111,6 +113,33 @@ class ExternalImportDiscoveryTests(unittest.TestCase):
             duplicates = find_import_duplicates([candidate], library, root / "managed")
 
             self.assertEqual(duplicates["candidate"][0]["kind"], "same_content")
+
+    def test_civitai_hash_detects_matching_external_checkpoint(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            existing_root = root / "existing"
+            existing_root.mkdir()
+            checkpoint = existing_root / "imported.safetensors"
+            checkpoint.write_bytes(b"same model bytes")
+            expected_hash = sha256_file(checkpoint)
+            library = {"anime": [{
+                "name": "Imported",
+                "characters": [{
+                    "id": "imported-entry",
+                    "storage_path": str(existing_root),
+                    "checkpoint_files": ["imported.safetensors"]
+                }]
+            }]}
+            model_files = [{
+                "name": "same-model.safetensors",
+                "sizeKB": len(b"same model bytes") / 1024,
+                "hashes": {"SHA256": expected_hash}
+            }]
+
+            matches = find_civitai_asset_duplicates(model_files, library, root / "downloads")
+
+            self.assertEqual(len(matches), 1)
+            self.assertEqual(matches[0]["entry_id"], "imported-entry")
 
     def test_civitai_model_id_is_detected_as_duplicate(self):
         with tempfile.TemporaryDirectory() as temporary:
