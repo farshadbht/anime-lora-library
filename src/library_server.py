@@ -800,54 +800,80 @@ def edit_franchise(current_name, new_name, franchise_type, aliases):
 
 
 def move_characters(source_name, target_name, entry_ids, target_type=None):
-    """Move one or more entries; create a destination franchise when requested."""
+    """Move selected entries across one or more source franchises."""
     if not isinstance(entry_ids, list) or not entry_ids:
         raise ValueError("Select at least one character.")
-    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
-    source = next((item for item in library.get("anime", [])
-                   if item["name"].casefold() == str(source_name).casefold()), None)
-    if source is None:
-        raise ValueError("The source franchise was not found.")
+    if not target_name:
+        raise ValueError("Choose or enter a destination franchise.")
 
+    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
     catalog = load_catalog(CATALOG_PATH, CATALOG_SEED_PATH)
     destination_catalog = find_franchise(catalog, target_name)
     if destination_catalog is None:
         if not target_type:
-            raise ValueError("Choose an existing destination or provide a new franchise type.")
+            raise ValueError("Choose a type when creating a new destination franchise.")
         destination_catalog = add_franchise(
             CATALOG_PATH, target_name, target_type, CATALOG_SEED_PATH
         )
     target_name = destination_catalog["name"]
-    destination = next((item for item in library.get("anime", [])
-                        if item["name"].casefold() == target_name.casefold()), None)
+    destination = next(
+        (item for item in library.get("anime", [])
+         if item["name"].casefold() == target_name.casefold()),
+        None
+    )
     if destination is None:
         destination = {"name": target_name, "characters": []}
         library.setdefault("anime", []).append(destination)
-    if source is destination:
-        raise ValueError("The destination must be different from the source.")
 
+    selected_ids = list(dict.fromkeys(str(value) for value in entry_ids))
     selected = []
-    for entry_id in dict.fromkeys(str(value) for value in entry_ids):
-        item = next((entry for entry in source.get("characters", [])
-                     if str(entry.get("id") or entry.get("folder")) == entry_id), None)
-        if item is None:
-            raise ValueError("One or more selected characters are no longer in the source franchise.")
-        selected.append(item)
-    target_ids = {str(item.get("id") or item.get("folder"))
-                  for item in destination.get("characters", [])}
-    if any(str(item.get("id") or item.get("folder")) in target_ids for item in selected):
+    for entry_id in selected_ids:
+        match = next(
+            (
+                (franchise, entry)
+                for franchise in library.get("anime", [])
+                for entry in franchise.get("characters", [])
+                if str(entry.get("id") or entry.get("folder")) == entry_id
+            ),
+            None
+        )
+        if match is None:
+            raise ValueError("One or more selected characters are no longer in the library.")
+        selected.append(match)
+
+    if all(franchise is destination for franchise, _entry in selected):
+        raise ValueError("All selected characters are already in the destination franchise.")
+
+    destination_ids = {
+        str(item.get("id") or item.get("folder"))
+        for item in destination.get("characters", [])
+    }
+    moving = [
+        (franchise, entry) for franchise, entry in selected
+        if franchise is not destination
+    ]
+    if any(str(entry.get("id") or entry.get("folder")) in destination_ids
+           for _franchise, entry in moving):
         raise ValueError("A selected character already exists in the destination.")
 
-    for item in selected:
-        source["characters"].remove(item)
-        destination.setdefault("characters", []).append(item)
+    source_names = []
+    for franchise, entry in moving:
+        franchise["characters"].remove(entry)
+        destination.setdefault("characters", []).append(entry)
+        if franchise["name"] not in source_names:
+            source_names.append(franchise["name"])
+
     LIBRARY_PATH.write_text(
         json.dumps(library, ensure_ascii=False, indent=2),
         encoding="utf-8"
     )
     generate()
-    return {"success": True, "moved": [item["name"] for item in selected],
-            "source_franchise": source["name"], "target_franchise": destination["name"]}
+    return {
+        "success": True,
+        "moved": [entry["name"] for _franchise, entry in moving],
+        "source_franchises": source_names,
+        "target_franchise": destination["name"]
+    }
 
 def remove_character(anime_name, folder_name):
     """Remove a character from the library without deleting its archive."""
