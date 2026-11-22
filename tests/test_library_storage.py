@@ -441,5 +441,46 @@ class StorageMigrationAndHealthTests(unittest.TestCase):
             self.assertEqual(result["issues"][0]["issue"], "missing_checkpoint")
 
 
+class BulkFranchiseMoveTests(unittest.TestCase):
+    def test_bulk_move_can_create_destination_and_keeps_storage_references(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            library_path = base / "library.json"
+            original = {
+                "anime": [
+                    {"name": "Anime One", "characters": [{
+                        "id": "entry-one", "name": "Character One",
+                        "folder": "folder-one", "storage_path": str(base / "folder-one")
+                    }]},
+                    {"name": "Anime Two", "characters": [{
+                        "id": "entry-two", "name": "Character Two",
+                        "folder": "folder-two", "storage_path": str(base / "folder-two")
+                    }]}
+                ]
+            }
+            library_path.write_text(json.dumps(original), encoding="utf-8")
+            catalog_path = base / "catalog.json"
+
+            with (
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "CATALOG_PATH", catalog_path),
+                patch.object(library_server_module, "CATALOG_SEED_PATH", base / "seed.json"),
+                patch.object(library_server_module, "generate"),
+            ):
+                result = library_server_module.move_characters(
+                    "", "New Destination", ["entry-one", "entry-two"], "Video Game"
+                )
+
+            self.assertEqual(result["moved"], ["Character One", "Character Two"])
+            self.assertEqual(result["target_franchise"], "New Destination")
+            saved = json.loads(library_path.read_text(encoding="utf-8"))
+            destination = next(item for item in saved["anime"] if item["name"] == "New Destination")
+            self.assertEqual(len(destination["characters"]), 2)
+            self.assertEqual(
+                [item["storage_path"] for item in destination["characters"]],
+                [str(base / "folder-one"), str(base / "folder-two")]
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
