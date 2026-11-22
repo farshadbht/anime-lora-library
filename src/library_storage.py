@@ -417,3 +417,64 @@ def checkpoint_paths_for_entry(entry, managed_root):
         path for path in versions.glob("*/Files/*")
         if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
     )
+
+
+def find_civitai_asset_duplicates(model_files, library, managed_root):
+    """Match Civitai SHA-256 values against imported and managed checkpoint files."""
+    existing_by_size = {}
+    for franchise in library.get("anime", []):
+        for entry in franchise.get("characters", []):
+            entry_id = entry.get("id") or entry.get("folder")
+            for path in _entry_checkpoint_paths(entry, managed_root):
+                try:
+                    resolved = path.resolve(strict=True)
+                    if resolved.is_file():
+                        existing_by_size.setdefault(resolved.stat().st_size, []).append(
+                            (resolved, entry_id, franchise.get("name"))
+                        )
+                except OSError:
+                    continue
+
+    duplicates = []
+    hash_cache = {}
+    for model_file in model_files or []:
+        if not isinstance(model_file, dict):
+            continue
+        hashes = model_file.get("hashes")
+        if not isinstance(hashes, dict):
+            continue
+        expected_hash = next(
+            (
+                str(value).strip().casefold()
+                for key, value in hashes.items()
+                if str(key).replace("-", "").casefold() == "sha256" and value
+            ),
+            None
+        )
+        if not expected_hash:
+            continue
+        try:
+            expected_size = int(round(float(model_file.get("sizeKB")) * 1024))
+        except (TypeError, ValueError):
+            continue
+
+        # Civitai reports sizeKB as a rounded value on some model records.
+        possible_sizes = range(max(0, expected_size - 16), expected_size + 17)
+        for size in possible_sizes:
+            for existing_path, entry_id, franchise_name in existing_by_size.get(size, []):
+                key = canonical_path(existing_path)
+                if key not in hash_cache:
+                    try:
+                        hash_cache[key] = sha256_file(existing_path).casefold()
+                    except OSError:
+                        hash_cache[key] = None
+                if hash_cache[key] == expected_hash:
+                    record = {
+                        "filename": model_file.get("name"),
+                        "entry_id": entry_id,
+                        "franchise": franchise_name,
+                        "path": str(existing_path)
+                    }
+                    if record not in duplicates:
+                        duplicates.append(record)
+    return duplicates
