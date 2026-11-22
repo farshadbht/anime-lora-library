@@ -1,7 +1,7 @@
 import time
 import unittest
 
-from download_jobs import DownloadJobManager
+from src.download_jobs import DownloadJobManager
 
 
 class DownloadJobManagerTests(unittest.TestCase):
