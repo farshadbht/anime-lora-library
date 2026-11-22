@@ -16,6 +16,7 @@ PROJECT_ROOT = Path(
 SRC = PROJECT_ROOT / "src"
 sys.path.insert(0, str(SRC))
 
+from app_paths import resolve_data_root
 from api import CivitaiAPI
 from organizer import create_model_archive, safe_name, save_download_report
 from downloader import download_version_assets
@@ -36,21 +37,22 @@ from library_storage import (
 from external_model_page import generate_external_model_page
 
 
-SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.json"
-DOWNLOADS = PROJECT_ROOT / "downloads"
-LIBRARY_PATH = canonical_library_file(PROJECT_ROOT)
-PAGE_CACHE_PATH = PROJECT_ROOT / "config" / "library_pages"
-CATALOG_PATH = PROJECT_ROOT / "config" / "franchise_catalog.json"
-CATALOG_SEED_PATH = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
+DATA_ROOT = resolve_data_root(PROJECT_ROOT)
+SETTINGS_PATH = DATA_ROOT / "config" / "settings.json"
+DOWNLOADS = DATA_ROOT / "downloads"
+LIBRARY_PATH = canonical_library_file(DATA_ROOT)
+PAGE_CACHE_PATH = DATA_ROOT / "config" / "library_pages"
+CATALOG_PATH = DATA_ROOT / "config" / "franchise_catalog.json"
+CATALOG_SEED_PATH = PROJECT_ROOT / "data" / "franchise_catalog_seed.json
 DOWNLOAD_JOBS = DownloadJobManager(max_workers=1)
 
 
 def initialize_data():
     """Create app data and migrate the legacy library index without losing entries."""
     global DOWNLOADS, LIBRARY_PATH
-    config_directory = PROJECT_ROOT / "config"
+    config_directory = DATA_ROOT / "config"
     config_directory.mkdir(parents=True, exist_ok=True)
-    (PROJECT_ROOT / "logs").mkdir(parents=True, exist_ok=True)
+    (DATA_ROOT / "logs").mkdir(parents=True, exist_ok=True)
 
     if not SETTINGS_PATH.exists():
         current_settings = {
@@ -79,7 +81,7 @@ def initialize_data():
     if str(DOWNLOADS) not in managed_roots:
         managed_roots.append(str(DOWNLOADS))
     LIBRARY_PATH = canonical_library_file(PROJECT_ROOT)
-    migrate_library_index(PROJECT_ROOT / "downloads" / "library.json", LIBRARY_PATH)
+    migrate_library_index(DATA_ROOT / "downloads" / "library.json", LIBRARY_PATH)
     SETTINGS_PATH.write_text(
         json.dumps(current_settings, ensure_ascii=False, indent=2),
         encoding="utf-8"
@@ -171,6 +173,55 @@ def update_content_preference(enabled, age_confirmed=False):
         encoding="utf-8"
     )
     return {"success": True, "mature_content_enabled": preferences["mature_content_enabled"]}
+
+
+def save_civitai_api_key(api_key):
+    """Save a user's Civitai key locally without returning or logging the secret."""
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise ValueError("Enter a Civitai API key before saving.")
+    api_key = api_key.strip()
+    if len(api_key) > 512:
+        raise ValueError("The API key is unexpectedly long.")
+    settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    settings["api_key"] = api_key
+    SETTINGS_PATH.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"success": True, "api_key_configured": True}
+
+
+def clear_civitai_api_key():
+    """Remove the locally stored Civitai key while preserving other settings."""
+    settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    settings["api_key"] = ""
+    SETTINGS_PATH.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"success": True, "api_key_configured": False}
+
+
+def test_civitai_api_key(api_key=None):
+    """Validate a supplied or saved key using Civitai's authenticated /me endpoint."""
+    if api_key is None or not str(api_key).strip():
+        settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        api_key = settings.get("api_key", "")
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise ValueError("No API key is configured. Enter a key or save one first.")
+    if len(api_key.strip()) > 512:
+        raise ValueError("The API key is unexpectedly long.")
+    api = CivitaiAPI(api_key.strip())
+    try:
+        response = api.session.get(f"{api.base_url}/me", timeout=30)
+    except Exception:
+        raise RuntimeError("Could not connect to Civitai. Check your internet connection and try again.") from None
+    if response.status_code == 401:
+        raise ValueError("Civitai rejected this API key. Check it and try again.")
+    if response.status_code == 403:
+        raise ValueError("Civitai denied this key. Check its permissions or create a full-access key.")
+    if response.status_code != 200:
+        raise RuntimeError(f"Civitai returned HTTP {response.status_code} while validating the key.")
+    try:
+        account = response.json()
+    except Exception:
+        raise RuntimeError("Civitai returned an unexpected response while validating the key.") from None
+    username = account.get("username") if isinstance(account, dict) else None
+    return {"success": True, "valid": True, "username": str(username or "Civitai account")}
 
 
 def extract_character_name(model_name):
@@ -1411,6 +1462,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {
                 "success": True,
                 "mature_content_enabled": mature_content_enabled(settings),
+                "api_key_configured": bool(str(settings.get("api_key") or "").strip()),
                 "download_directory": str(DOWNLOADS)
             })
             return
@@ -1443,6 +1495,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/search-models",
             "/model-previews",
             "/content-preference",
+            "/api-key",
             "/remove-character",
             "/restore-character",
             "/delete-character",
@@ -1526,6 +1579,16 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     data.get("enabled") is True,
                     data.get("age_confirmed") is True
                 )
+            elif route == "/api-key":
+                action = data.get("action", "test")
+                if action == "save":
+                    result = save_civitai_api_key(data.get("api_key", ""))
+                elif action == "clear":
+                    result = clear_civitai_api_key()
+                elif action == "test":
+                    result = test_civitai_api_key(data.get("api_key"))
+                else:
+                    raise ValueError("Unsupported API key action.")
             elif route == "/search-models":
                 result = search_civitai_models(
                     data.get("query", "").strip(),
