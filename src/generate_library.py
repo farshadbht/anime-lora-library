@@ -417,6 +417,20 @@ header {
 }
 h1 { margin: 0 0 5px; font-size: 23px; }
 .subtitle { color: #999; font-size: 12px; }
+.header-brand {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+}
+.app-logo {
+    display: block;
+    width: auto;
+    height: 58px;
+    max-width: 150px;
+    object-fit: contain;
+}
+.header-copy { min-width: 0; }
 .back-link {
     color: #d8c2f4;
     text-decoration: none;
@@ -579,9 +593,12 @@ footer {
 <body>
 <header>
     <div class="header-inner">
-        <div>
-            <h1>Manage Library</h1>
-            <div class="subtitle">Organize characters, restore archives, and manage storage</div>
+        <div class="header-brand">
+            <img class="app-logo" src="/app-assets/app_logo.png" alt="Anime LoRA Library">
+            <div class="header-copy">
+                <h1>Manage Library</h1>
+                <div class="subtitle">Organize characters, restore archives, and manage storage</div>
+            </div>
         </div>
         <a class="back-link" href="index.html">&#8592; Back to Library</a>
     </div>
@@ -1221,9 +1238,31 @@ header {{
     border-bottom: 1px solid #383842;
 }}
 
+.header-brand {{
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+}}
+
+.app-logo {{
+    display: block;
+    width: auto;
+    height: 58px;
+    max-width: 150px;
+    object-fit: contain;
+}}
+
+.header-copy {{ min-width: 0; }}
+
 header h1 {{
     font-size: 22px;
     margin: 0 0 5px;
+}}
+
+@media (max-width: 640px) {{
+    .header-brand {{ gap: 10px; }}
+    .app-logo {{ height: 44px; max-width: 112px; }}
 }}
 
 header p {{
@@ -1640,8 +1679,13 @@ footer {{
 <body>
 
 <header>
-    <h1>My Franchise LoRA Library</h1>
-    <p>Personal Offline Collection</p>
+    <div class="header-brand">
+        <img class="app-logo" src="/app-assets/app_logo.png" alt="Anime LoRA Library">
+        <div class="header-copy">
+            <h1>My Franchise LoRA Library</h1>
+            <p>Personal Offline Collection</p>
+        </div>
+    </div>
     <nav class="header-actions" aria-label="Main navigation">
         <a class="manage-link" href="manage.html?view=settings" title="Configure your Civitai API key">
             <span class="trash-icon">&#9881;</span>
