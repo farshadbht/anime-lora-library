@@ -34,7 +34,7 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{tmp}\MigrateData.ps1"" ""{app}"" ""{code:GetSourceRoot}"""; Flags: runhidden waituntilterminated; StatusMsg: "Migrating your existing library and settings..."
+Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{tmp}\MigrateData.ps1"" ""{localappdata}\Anime LoRA Library"" ""{code:GetSourceRoot}"""; Flags: runhidden waituntilterminated; StatusMsg: "Migrating your existing library and settings..."
 
 [Code]
 var
@@ -84,6 +84,22 @@ begin
 end;
 
 function GetSourceRoot(Param: String): String;
+var
+  SelectedRoot: String;
+  InstallRoot: String;
 begin
-  Result := Trim(PreviousInstallPage.Values[0]);
+  SelectedRoot := Trim(PreviousInstallPage.Values[0]);
+  if SelectedRoot <> '' then
+  begin
+    Result := SelectedRoot;
+    exit;
+  end;
+
+  InstallRoot := ExpandConstant('{app}');
+  if DirExists(InstallRoot + '\config') or
+     DirExists(InstallRoot + '\downloads') or
+     DirExists(InstallRoot + '\logs') then
+    Result := InstallRoot
+  else
+    Result := '';
 end;
