@@ -18,6 +18,7 @@ OutputBaseFilename=AnimeLoRALibrarySetup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\assets\app_icon.ico
 CloseApplications=yes
 ; Intentionally no UninstallDelete entries:
 ; config, downloads, and logs are preserved when the application is uninstalled.
@@ -30,8 +31,8 @@ Source: "..\dist\AnimeLoRALibrary\*"; DestDir: "{app}"; Flags: ignoreversion rec
 Source: "MigrateData.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
 
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{tmp}\MigrateData.ps1"" ""{localappdata}\Anime LoRA Library"" ""{code:GetSourceRoot}"""; Flags: runhidden waituntilterminated; StatusMsg: "Migrating your existing library and settings..."
