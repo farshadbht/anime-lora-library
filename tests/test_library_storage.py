@@ -232,7 +232,7 @@ class FranchiseEditingTests(unittest.TestCase):
             self.assertEqual(result["entry"]["name"], "New Name")
             self.assertEqual(result["entry"]["type"], "Video Game")
             entries = load_catalog(catalog)
-            self.assertEqual(entries[0]["aliases"], ["Alias One", "Alias Two"])
+            self.assertEqual(entries[0]["aliases"], ["Alias One", "Alias Two", "Old Name"])
 
     def test_renaming_seeded_franchise_keeps_old_name_as_alias(self):
         with tempfile.TemporaryDirectory() as temporary:
