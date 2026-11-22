@@ -1531,7 +1531,7 @@ document.getElementById("add-character-form").addEventListener("submit", async f
 
         progress.hidden = true;
         status.textContent =
-            "SUCCESS! " + result.model + "\\n" +
+            (result.errors ? "COMPLETED WITH ERRORS: " : "SUCCESS! ") + result.model + "\\n" +
             "Franchise: " + (result.franchise || result.anime) + "\\n" +
             "Type: " + (result.franchise_type || "Other") + "\\n" +
             "Versions: " + result.versions +
