@@ -424,8 +424,8 @@ class StorageMigrationAndHealthTests(unittest.TestCase):
                 patch.object(library_server_module, "SETTINGS_PATH", settings_path),
                 patch.object(library_server_module, "LIBRARY_PATH", library_path),
                 patch.object(library_server_module, "DOWNLOADS", old_root),
-                patch.object(library_generator, "ROOT", old_root),
-                patch.object(library_generator, "CONFIG", library_path),
+                patch.object(library_server_module.library_generator, "ROOT", old_root),
+                patch.object(library_server_module.library_generator, "CONFIG", library_path),
                 patch.object(library_server_module, "generate"),
                 patch.object(library_server_module, "refresh_offline_pages"),
             ):
