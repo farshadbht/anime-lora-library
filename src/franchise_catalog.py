@@ -152,3 +152,87 @@ def add_franchise(catalog_path, name, franchise_type, seed_path=None):
         encoding="utf-8"
     )
     return entry
+
+
+def save_catalog(catalog_path, entries):
+    """Atomically persist a normalized franchise catalog."""
+    path = Path(catalog_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"version": 1, "entries": entries}
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    temporary.replace(path)
+
+
+def update_franchise(
+    catalog_path, current_name, new_name=None, franchise_type=None,
+    aliases=None, seed_path=None
+):
+    """Rename/edit a franchise and its aliases while preventing collisions."""
+    entries = load_catalog(catalog_path, seed_path)
+    target = find_franchise(entries, current_name)
+    if target is None:
+        raise ValueError("The selected franchise was not found.")
+
+    clean_name = _clean_name(new_name if new_name is not None else target["name"])
+    clean_type = franchise_type if franchise_type is not None else target["type"]
+    if clean_type not in FRANCHISE_TYPES:
+        raise ValueError("Choose a valid franchise type.")
+
+    cleaned_aliases = target.get("aliases", []) if aliases is None else aliases
+    if not isinstance(cleaned_aliases, list):
+        raise ValueError("Franchise aliases must be supplied as a list.")
+    normalized_aliases = []
+    seen_aliases = {_key(clean_name)}
+    for alias in cleaned_aliases:
+        alias_name = _clean_name(alias)
+        alias_key = _key(alias_name)
+        if alias_key in seen_aliases:
+            continue
+        seen_aliases.add(alias_key)
+        normalized_aliases.append(alias_name)
+
+    target_key = _key(target["name"])
+    for other in entries:
+        if other is target:
+            continue
+        reserved = {_key(other["name"])}
+        reserved.update(_key(value) for value in other.get("aliases", []))
+        if _key(clean_name) in reserved:
+            raise ValueError("Another franchise already uses that name or alias.")
+        if any(_key(alias) in reserved for alias in normalized_aliases):
+            raise ValueError("An alias is already used by another franchise.")
+        if _key(other["name"]) in {_key(value) for value in normalized_aliases}:
+            raise ValueError("An alias cannot match another franchise name.")
+
+    previous_name = target["name"]
+    target.update({
+        "name": clean_name,
+        "type": clean_type,
+        "aliases": normalized_aliases,
+    })
+    entries.sort(key=lambda item: item["name"].casefold())
+    save_catalog(catalog_path, entries)
+    return {"entry": target, "previous_name": previous_name}
+
+
+def add_franchise_alias(catalog_path, franchise_name, alias, seed_path=None):
+    entries = load_catalog(catalog_path, seed_path)
+    target = find_franchise(entries, franchise_name)
+    if target is None:
+        raise ValueError("The selected franchise was not found.")
+    alias_name = _clean_name(alias)
+    existing = find_franchise(entries, alias_name)
+    if existing is not None:
+        if existing is target:
+            return target
+        raise ValueError("That name or alias already belongs to another franchise.")
+    target.setdefault("aliases", []).append(alias_name)
+    target["aliases"] = sorted(
+        dict.fromkeys(target["aliases"]), key=str.casefold
+    )
+    save_catalog(catalog_path, entries)
+    return target
