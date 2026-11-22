@@ -24,17 +24,30 @@ def character_folder(character):
     return folder.resolve(strict=False) if folder.is_absolute() else (ROOT / folder).resolve(strict=False)
 
 
+def _entry_is_inside_download_root(character):
+    try:
+        character_folder(character).relative_to(ROOT.resolve(strict=False))
+        return True
+    except ValueError:
+        return False
+
+
 def character_page_url(character):
+    entry_id = quote(str(character.get("id", "")))
     if character.get("storage_type") == "external":
-        return "/downloads/.library_pages/" + quote(str(character.get("id", ""))) + "/index.html"
+        return "/library-pages/" + entry_id + "/index.html"
+    if character.get("storage_path") and not _entry_is_inside_download_root(character):
+        return "/_library/" + entry_id + "/index.html"
     folder = Path(character.get("folder", ""))
     if folder.is_absolute():
-        return "/downloads/.library_pages/" + quote(str(character.get("id", ""))) + "/index.html"
+        return "/_library/" + entry_id + "/index.html"
     return "/downloads/" + local_url(folder / "index.html")
 
 
 def character_file_url(character, path):
-    if character.get("storage_type") == "external":
+    if character.get("storage_type") == "external" or (
+        character.get("storage_path") and not _entry_is_inside_download_root(character)
+    ):
         root = character_folder(character)
         relative = Path(path).resolve(strict=False).relative_to(root)
         return "/library-files/" + quote(str(character.get("id", ""))) + "/" + "/".join(
@@ -130,7 +143,9 @@ def generate():
 
             preview_html = ""
             if images:
-                if character.get("storage_type") == "external":
+                if character.get("storage_type") == "external" or (
+                    character.get("storage_path") and not _entry_is_inside_download_root(character)
+                ):
                     image_url = character_file_url(character, images[0])
                 else:
                     image_url = local_url(images[0].relative_to(ROOT))
@@ -141,7 +156,11 @@ def generate():
                 )
 
             if character.get("storage_type") == "external":
-                link = ".library_pages/" + quote(str(character.get("id", ""))) + "/index.html"
+                link = character_page_url(character)
+            elif character.get("storage_path") and not _entry_is_inside_download_root(character):
+                link = character_page_url(character)
+            elif Path(character.get("folder", "")).is_absolute():
+                link = character_page_url(character)
             else:
                 link = local_url(Path(character["folder"]) / "index.html")
 
@@ -224,7 +243,9 @@ def generate():
             else:
                 preview_files = []
             if preview_files:
-                if character.get("storage_type") == "external":
+                if character.get("storage_type") == "external" or (
+                    character.get("storage_path") and not _entry_is_inside_download_root(character)
+                ):
                     preview = character_file_url(character, preview_files[0])
                 else:
                     preview = "/downloads/" + local_url(preview_files[0].relative_to(ROOT))
