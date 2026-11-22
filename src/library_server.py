@@ -1353,7 +1353,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length > 10000:
+            # Bulk library operations send lists of entry IDs, never model files.
+            if length > 1000000:
                 raise ValueError("Request is too large.")
 
             data = json.loads(self.rfile.read(length).decode("utf-8"))
