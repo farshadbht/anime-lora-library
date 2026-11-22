@@ -342,7 +342,10 @@ def configured_download_directory(project_root, settings):
     raw_value = (settings or {}).get("download_directory") or "downloads"
     if not isinstance(raw_value, str) or not raw_value.strip():
         raise ValueError("The download directory must be a valid folder path.")
-    configured = Path(raw_value.strip()).expanduser()
+    cleaned_value = raw_value.strip().strip('"').strip("'").strip()
+    if not cleaned_value:
+        raise ValueError("The download directory must be a valid folder path.")
+    configured = Path(cleaned_value).expanduser()
     if not configured.is_absolute():
         configured = project_root / configured
     resolved = configured.resolve(strict=False)
