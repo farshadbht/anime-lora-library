@@ -1444,7 +1444,7 @@ document.addEventListener("click", event => {{
     }}
 }});
 
-async function waitForDownload(jobId) {{
+async function waitForDownload(jobId, status) {{
     while (true) {{
         await new Promise(resolve => setTimeout(resolve, 800));
         const response = await fetch("/download-status?job_id=" + encodeURIComponent(jobId));
@@ -1527,7 +1527,7 @@ document.getElementById("add-character-form").addEventListener("submit", async f
 
         button.textContent = "Downloading...";
         status.textContent = "Download job started. You can monitor its progress here.";
-        const result = await waitForDownload(started.job_id);
+        const result = await waitForDownload(started.job_id, status);
 
         progress.hidden = true;
         status.textContent =
