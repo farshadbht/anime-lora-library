@@ -13,18 +13,48 @@ PROJECT_ROOT = Path(
 ).resolve()
 
 ROOT = PROJECT_ROOT / "downloads"
-CONFIG = ROOT / "library.json"
+CONFIG = PROJECT_ROOT / "config" / "library.json"
+
+
+def character_folder(character):
+    stored = character.get("storage_path")
+    if isinstance(stored, str) and stored.strip():
+        return Path(stored).expanduser().resolve(strict=False)
+    folder = Path(character.get("folder", ""))
+    return folder.resolve(strict=False) if folder.is_absolute() else (ROOT / folder).resolve(strict=False)
+
+
+def character_page_url(character):
+    if character.get("storage_type") == "external":
+        return "/downloads/.library_pages/" + quote(str(character.get("id", ""))) + "/index.html"
+    folder = Path(character.get("folder", ""))
+    if folder.is_absolute():
+        return "/downloads/.library_pages/" + quote(str(character.get("id", ""))) + "/index.html"
+    return "/downloads/" + local_url(folder / "index.html")
+
+
+def character_file_url(character, path):
+    if character.get("storage_type") == "external":
+        root = character_folder(character)
+        relative = Path(path).resolve(strict=False).relative_to(root)
+        return "/library-files/" + quote(str(character.get("id", ""))) + "/" + "/".join(
+            quote(part) for part in relative.parts
+        )
+    return "/downloads/" + local_url(Path(path).relative_to(ROOT))
 
 
 def local_url(path):
     return "/".join(quote(part) for part in path.parts)
 
 
-def get_model_info(folder):
+def get_model_info(folder, character=None):
     metadata_path = folder / "Metadata.json"
 
     if not metadata_path.exists():
-        return [], "Unknown", None
+        embedded = (character or {}).get("metadata")
+        if not isinstance(embedded, dict):
+            embedded = {}
+        return embedded.get("baseModels", []), (embedded.get("creator") or {}).get("username", "Unknown"), embedded
 
     data = json.loads(metadata_path.read_text(encoding="utf-8"))
 
@@ -70,7 +100,7 @@ def generate():
         valid_count = 0
 
         for character in anime.get("characters", []):
-            folder = ROOT / character["folder"]
+            folder = character_folder(character)
             index_page = folder / "index.html"
             versions_folder = folder / "Versions"
 
@@ -78,7 +108,7 @@ def generate():
                 print(f"WARNING: Missing index.html: {folder}")
                 continue
 
-            checkpoints, artist, metadata = get_model_info(folder)
+            checkpoints, artist, metadata = get_model_info(folder, character)
 
             checkpoint_text = (
                 " / ".join(checkpoints) if checkpoints else "Unknown"
@@ -91,19 +121,29 @@ def generate():
                     if p.is_file() and p.suffix.lower()
                     in (".png", ".jpg", ".jpeg", ".webp")
                 )
+            elif character.get("storage_type") == "external" and folder.exists():
+                images = sorted(
+                    p for p in folder.rglob("*")
+                    if p.is_file() and p.suffix.lower()
+                    in (".png", ".jpg", ".jpeg", ".webp")
+                )
 
             preview_html = ""
             if images:
-                image_url = local_url(images[0].relative_to(ROOT))
+                if character.get("storage_type") == "external":
+                    image_url = character_file_url(character, images[0])
+                else:
+                    image_url = local_url(images[0].relative_to(ROOT))
                 preview_html = (
                     f'<img class="hover-preview" '
                     f'src="{escape(image_url, quote=True)}" '
                     f'alt="" loading="lazy">'
                 )
 
-            link = local_url(
-                Path(character["folder"]) / "index.html"
-            )
+            if character.get("storage_type") == "external":
+                link = ".library_pages/" + quote(str(character.get("id", ""))) + "/index.html"
+            else:
+                link = local_url(Path(character["folder"]) / "index.html")
 
             search_text = (
                 character["name"] + " " +
@@ -168,20 +208,32 @@ def generate():
     for anime in data.get("anime", []):
         characters = []
         for character in anime.get("characters", []):
-            character_folder = ROOT / character["folder"]
-            versions_folder = character_folder / "Versions"
+            character_folder_path = character_folder(character)
+            versions_folder = character_folder_path / "Versions"
             preview = None
             if versions_folder.exists():
                 preview_files = sorted(
                     path for path in versions_folder.rglob("*")
                     if path.is_file() and path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
                 )
-                if preview_files:
+            elif character.get("storage_type") == "external" and character_folder_path.exists():
+                preview_files = sorted(
+                    path for path in character_folder_path.rglob("*")
+                    if path.is_file() and path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+                )
+            else:
+                preview_files = []
+            if preview_files:
+                if character.get("storage_type") == "external":
+                    preview = character_file_url(character, preview_files[0])
+                else:
                     preview = "/downloads/" + local_url(preview_files[0].relative_to(ROOT))
             characters.append({
+                "id": character.get("id", character["folder"]),
                 "name": character["name"], "folder": character["folder"],
+                "storage_type": character.get("storage_type", "managed"),
                 "preview": preview,
-                "url": "/downloads/" + local_url(Path(character["folder"]) / "index.html")
+                "url": character_page_url(character)
             })
         manage_entries.append({
             "anime": anime["name"],
