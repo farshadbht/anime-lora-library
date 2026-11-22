@@ -225,7 +225,6 @@ def update_franchise(
     if _key(previous_name) != _key(clean_name) and _key(previous_name) not in seen_aliases:
         normalized_aliases.append(previous_name)
 
-    target_key = _key(target["name"])
     for other in entries:
         if other is target:
             continue
