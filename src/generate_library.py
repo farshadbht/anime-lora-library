@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 from html import escape
+from app_paths import resolve_data_root
 from franchise_catalog import load_catalog
 
 PROJECT_ROOT = Path(
@@ -12,8 +13,9 @@ PROJECT_ROOT = Path(
     )
 ).resolve()
 
-ROOT = PROJECT_ROOT / "downloads"
-CONFIG = PROJECT_ROOT / "config" / "library.json"
+DATA_ROOT = resolve_data_root(PROJECT_ROOT)
+ROOT = DATA_ROOT / "downloads"
+CONFIG = DATA_ROOT / "config" / "library.json"
 
 
 def character_folder(character):
@@ -122,7 +124,8 @@ def get_model_info(folder, character=None):
 
 def generate():
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
-    settings_path = PROJECT_ROOT / "config" / "settings.json"
+    data_root = resolve_data_root(PROJECT_ROOT)
+    settings_path = data_root / "config" / "settings.json"
     settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
     download_directory = str(ROOT)
     managed_roots = [ROOT.resolve(strict=False)]
@@ -133,7 +136,7 @@ def generate():
                 managed_roots.append(candidate_root)
         except (TypeError, OSError):
             continue
-    catalog_path = PROJECT_ROOT / "config" / "franchise_catalog.json"
+    catalog_path = data_root / "config" / "franchise_catalog.json"
     catalog_seed_path = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
     franchise_catalog = load_catalog(
         catalog_path,
@@ -593,6 +596,7 @@ footer {
         <button type="button" data-view="franchises"><span class="nav-icon">◈</span><span class="nav-label">Franchises</span></button>
         <button type="button" data-view="archives"><span class="nav-icon">▤</span><span class="nav-label">Archives</span></button>
         <button type="button" data-view="import"><span class="nav-icon">⇧</span><span class="nav-label">Import</span></button>
+        <button type="button" data-view="settings"><span class="nav-icon">⚙</span><span class="nav-label">Settings</span></button>
       </nav>
       <div class="workspace-content">
         <section class="view-section active" id="view-overview">
@@ -653,6 +657,24 @@ footer {
             <div class="archive-actions"><select id="archive-character"><option value="">Select an archived character...</option>__ARCHIVE_OPTIONS__</select><select id="restore-anime"><option value="">Restore into franchise...</option>__RESTORE_ANIME_OPTIONS__</select><button class="restore-button" type="button" id="restore-button" disabled>Restore to Library</button><button class="delete-button" type="button" id="delete-forever-button" disabled>Delete Forever</button></div>
             <div class="status" id="archive-status">Restoring does not download anything again. Permanent deletion cannot be undone.</div>
             <div class="warning">Permanent deletion removes the selected archive folder, including LoRA files, images, descriptions, metadata, and its offline character page. You will be asked to confirm twice.</div>
+          </section>
+        </section>
+        <section class="view-section" id="view-settings">
+          <h2 class="overview-heading">Application settings</h2>
+          <section class="panel">
+            <h2>Civitai API key</h2>
+            <p class="panel-description">A key is needed for authenticated downloads. You can add, replace, test or remove it at any time. The key is stored locally in your settings file and is never displayed again after saving.</p>
+            <div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center">
+              <input id="api-key-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Civitai API key" style="flex:1;min-width:220px;padding:11px;background:#17171d;border:1px solid #494956;border-radius:6px;color:white;font-size:13px">
+              <button class="restore-button" id="api-key-visibility" type="button">Show</button>
+            </div>
+            <div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:12px">
+              <button class="move-button" id="api-key-save" type="button">Save Key</button>
+              <button class="restore-button" id="api-key-test" type="button">Test Connection</button>
+              <button class="remove-button" id="api-key-clear" type="button">Remove Key</button>
+            </div>
+            <div class="status" id="api-key-status" role="status">Checking whether an API key is configured...</div>
+            <p class="panel-description" style="margin-top:14px;margin-bottom:0">To create a key, sign in to <a href="https://civitai.com/user/account" target="_blank" rel="noopener noreferrer" style="color:#d8c2f4">Civitai account settings</a> and find the API Keys section. Keep the key private. It is stored as plain text in your local settings file, so protect that file and do not share it.</p>
           </section>
         </section>
       </div>
@@ -787,6 +809,47 @@ document.getElementById("health-check-button").addEventListener("click",async ev
  status.textContent=result.issue_count===0?"Healthy: "+result.checked_entries+" entries checked; no missing folders or checkpoint files found.":result.issue_count+" issue(s) found across "+result.checked_entries+" entries:\\n"+result.issues.map(item=>item.name+": "+item.issue+" — "+(item.path||item.details||"")).join("\\n");
  }catch(error){status.textContent="ERROR: "+error.message;}finally{button.disabled=false;}
 });
+
+// Civitai API key management. The saved key is never loaded into the browser.
+const apiKeyInput=document.getElementById("api-key-input");
+const apiKeyStatus=document.getElementById("api-key-status");
+const apiKeySave=document.getElementById("api-key-save");
+const apiKeyTest=document.getElementById("api-key-test");
+const apiKeyClear=document.getElementById("api-key-clear");
+const apiKeyVisibility=document.getElementById("api-key-visibility");
+let apiKeyConfigured=false;
+async function loadApiKeyStatus(){
+ try{const response=await fetch("/app-settings");const result=await response.json();
+  if(!response.ok||!result.success)throw new Error("Could not load application settings.");
+  apiKeyConfigured=result.api_key_configured===true;
+  apiKeyStatus.textContent=apiKeyConfigured?"A Civitai API key is saved locally. For security, its value is not shown here.":"No API key is configured. You can still browse public model information; authenticated downloads may require a key.";
+ }catch(error){apiKeyStatus.textContent="ERROR: "+error.message;}
+}
+apiKeyVisibility.addEventListener("click",()=>{const showing=apiKeyInput.type==="text";apiKeyInput.type=showing?"password":"text";apiKeyVisibility.textContent=showing?"Show":"Hide";});
+async function sendApiKeyAction(action){
+ const api_key=apiKeyInput.value.trim();
+ const response=await fetch("/api-key",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,api_key})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"API key operation failed.");return result;
+}
+apiKeySave.addEventListener("click",async()=>{
+ if(!apiKeyInput.value.trim()){apiKeyStatus.textContent="Enter a new key before saving.";return;}
+ apiKeySave.disabled=true;apiKeyStatus.textContent="Saving the API key locally...";
+ try{await sendApiKeyAction("save");apiKeyInput.value="";apiKeyConfigured=true;apiKeyStatus.textContent="API key saved. Test the connection to verify it.";}
+ catch(error){apiKeyStatus.textContent="ERROR: "+error.message;}finally{apiKeySave.disabled=false;}
+});
+apiKeyTest.addEventListener("click",async()=>{
+ apiKeyTest.disabled=true;apiKeyStatus.textContent="Contacting Civitai to validate the key...";
+ try{const result=await sendApiKeyAction("test");apiKeyStatus.textContent="Connection successful. Authenticated as "+result.username+".";
+ }catch(error){apiKeyStatus.textContent="ERROR: "+error.message;}finally{apiKeyTest.disabled=false;}
+});
+apiKeyClear.addEventListener("click",async()=>{
+ if(!apiKeyConfigured&&!apiKeyInput.value.trim()){apiKeyStatus.textContent="No saved API key to remove.";return;}
+ if(!window.confirm("Remove the saved Civitai API key from this computer?"))return;
+ apiKeyClear.disabled=true;apiKeyStatus.textContent="Removing the saved key...";
+ try{await sendApiKeyAction("clear");apiKeyInput.value="";apiKeyConfigured=false;apiKeyStatus.textContent="Saved API key removed. Public browsing remains available.";
+ }catch(error){apiKeyStatus.textContent="ERROR: "+error.message;}finally{apiKeyClear.disabled=false;}
+});
+loadApiKeyStatus();
 
 // External LoRA import review
 let importCandidates=[];
