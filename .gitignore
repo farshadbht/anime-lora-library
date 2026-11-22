@@ -26,3 +26,6 @@ Thumbs.db
 config/library.json
 config/franchise_catalog.json
 config/library_pages/
+
+# Generated Windows application icon (created during packaging)
+assets/app_icon.ico
