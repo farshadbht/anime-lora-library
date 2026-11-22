@@ -80,7 +80,7 @@ def initialize_data():
         current_settings["managed_download_directories"] = managed_roots
     if str(DOWNLOADS) not in managed_roots:
         managed_roots.append(str(DOWNLOADS))
-    LIBRARY_PATH = canonical_library_file(PROJECT_ROOT)
+    LIBRARY_PATH = canonical_library_file(DATA_ROOT)
     migrate_library_index(DATA_ROOT / "downloads" / "library.json", LIBRARY_PATH)
     SETTINGS_PATH.write_text(
         json.dumps(current_settings, ensure_ascii=False, indent=2),
