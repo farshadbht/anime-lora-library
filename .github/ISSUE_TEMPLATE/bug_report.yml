@@ -1,0 +1,54 @@
+name: Bug report
+description: Report a reproducible problem in Anime LoRA Library.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include API keys, passwords, personal data, or private model files. Redact sensitive paths and log contents.
+  - type: input
+    id: app_version
+    attributes:
+      label: Application version or commit
+      description: For example, the installer version or Git commit.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows version
+      placeholder: "Windows 10 22H2, 64-bit"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the problem clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Select...
+        3. Observe...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant redacted logs or screenshots
+      description: Remove API keys, personal information, and private file paths before attaching.
+    validations:
+      required: false
