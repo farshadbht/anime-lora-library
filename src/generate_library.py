@@ -543,7 +543,7 @@ footer {
 .franchise-card strong{display:block;color:#e0d0f5;font-size:13px;margin-bottom:7px}
 .franchise-card span{color:#999;font-size:11px}.franchise-card .franchise-count{float:right;color:#c9a7ff}
 .catalog-search{width:100%;margin-bottom:11px}
-.storage-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px}
+.storage-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:9px}
 .storage-row input,.import-footer input,.import-footer select{min-width:0;padding:11px;background:#17171d;border:1px solid #494956;border-radius:6px;color:#eee;font-size:12px}
 .import-footer{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,1fr) auto;gap:9px;margin-top:14px}
 .import-candidate{display:flex;align-items:center;gap:10px;padding:11px;background:#20202a;border:1px solid #383842;border-radius:7px}
@@ -592,7 +592,7 @@ footer {
           </div>
           <div class="overview-note"><strong>Quick guide</strong><br>Characters lets you browse the collection and open character pages. Franchises shows your unified source catalog. Archives contains restore and permanent-delete controls. Import registers existing folders without moving their files.</div>
           <section class="panel" style="margin-top:16px"><h2>Managed download location</h2><p class="panel-description">New Civitai downloads are saved here. Existing library entries keep their current locations when this setting changes.</p>
-            <div class="storage-row"><input id="download-directory" type="text" value="__DOWNLOAD_DIRECTORY__" placeholder="C:\\Models\\AnimeLoRA"><button class="restore-button" id="save-storage-button" type="button">Save Location</button></div>
+            <div class="storage-row"><input id="download-directory" type="text" value="__DOWNLOAD_DIRECTORY__" placeholder="C:\\Models\\AnimeLoRA"><button class="restore-button" id="browse-storage-button" type="button">Browse</button><button class="restore-button" id="save-storage-button" type="button">Save Location</button></div>
             <div class="status" id="storage-status">Current managed download location.</div>
           </section>
           <section class="panel"><h2>Library health</h2><p class="panel-description">Check registered folders and checkpoint references. This scan never moves or deletes files.</p>
@@ -624,7 +624,7 @@ footer {
           <h2 class="overview-heading">Import existing LoRAs</h2>
           <p class="panel-description">Register existing model folders without copying, moving, renaming or modifying their source files. Enter a local folder path and scan it first.</p>
           <section class="panel">
-            <div class="storage-row"><input id="import-folder" type="text" placeholder="C:\\Models\\My LoRAs"><button class="restore-button" id="scan-import-button" type="button">Scan Folder</button></div>
+            <div class="storage-row"><input id="import-folder" type="text" placeholder="C:\\Models\\My LoRAs"><button class="restore-button" id="browse-import-button" type="button">Browse</button><button class="restore-button" id="scan-import-button" type="button">Scan Folder</button></div>
             <div class="status" id="import-status">Folder scanning is local. Root-level loose checkpoints become individual entries; checkpoint files grouped inside a child model folder become one entry.</div>
             <div id="import-candidates" style="display:grid;gap:8px;margin-top:12px"></div>
             <div class="import-footer" id="import-footer" hidden>
@@ -737,6 +737,19 @@ function renderFranchises(){
 }
 document.getElementById("franchise-search").addEventListener("input",renderFranchises);renderFranchises();
 
+
+// Native folder selection in PyWebView, with a manual path fallback in browser mode.
+async function chooseFolderInto(input){
+ try{
+  if(window.pywebview&&window.pywebview.api&&window.pywebview.api.select_folder){
+   const selected=await window.pywebview.api.select_folder();if(selected)input.value=selected;
+  }else{
+   const selected=window.prompt("Enter or paste a folder path:",input.value);if(selected)input.value=selected;
+  }
+ }catch(error){window.alert("Folder selection failed: "+error.message);}
+}
+document.getElementById("browse-storage-button").addEventListener("click",()=>chooseFolderInto(document.getElementById("download-directory")));
+document.getElementById("browse-import-button").addEventListener("click",()=>chooseFolderInto(document.getElementById("import-folder")));
 
 // Managed storage location
 const storageInput=document.getElementById("download-directory");
