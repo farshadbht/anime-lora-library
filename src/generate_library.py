@@ -290,6 +290,7 @@ def generate():
             characters.append({
                 "id": character.get("id", character["folder"]),
                 "name": character["name"], "folder": character["folder"],
+                "location": character.get("storage_path") or character["folder"],
                 "storage_type": character.get("storage_type", "managed"),
                 "preview": preview,
                 "url": character_page_url(character)
@@ -689,7 +690,7 @@ function renderInventory() {
     shown.forEach(x=>{
         const card=document.createElement("article"); card.className="inventory-card";
         const media=x.preview?'<img loading="lazy" src="'+x.preview.replace(/"/g,"&quot;")+'" alt="">':'<div class="inventory-card-placeholder">▣</div>';
-        card.innerHTML=media+'<div class="inventory-card-body"><label class="inventory-select"><input type="checkbox" class="inventory-entry-check" value="'+escapeHtml(x.id)+'"> Select for bulk move</label><a class="inventory-card-title" href="'+x.url.replace(/"/g,"&quot;")+'">'+escapeHtml(x.name)+'</a><div class="inventory-card-meta">'+escapeHtml(x.anime)+'<br>'+escapeHtml(x.type)+'<br>'+escapeHtml(x.folder)+'</div><div class="inventory-card-actions"><a href="'+x.url.replace(/"/g,"&quot;")+'">Open character page ↗</a></div></div>';
+        card.innerHTML=media+'<div class="inventory-card-body"><label class="inventory-select"><input type="checkbox" class="inventory-entry-check" value="'+escapeHtml(x.id)+'"> Select for bulk move</label><a class="inventory-card-title" href="'+x.url.replace(/"/g,"&quot;")+'">'+escapeHtml(x.name)+'</a><div class="inventory-card-meta">'+escapeHtml(x.anime)+'<br>'+escapeHtml(x.type)+'<br>'+escapeHtml(x.storage_type==="external"?"External: "+x.location:x.folder)+'</div><div class="inventory-card-actions"><a href="'+x.url.replace(/"/g,"&quot;")+'">Open character page ↗</a></div></div>';
         const entryCheck=card.querySelector(".inventory-entry-check");
         entryCheck.checked=selectedCharacterIds.has(String(x.id));
         entryCheck.addEventListener("change",()=>{if(entryCheck.checked)selectedCharacterIds.add(String(x.id));else selectedCharacterIds.delete(String(x.id));updateBulkSelection();});
