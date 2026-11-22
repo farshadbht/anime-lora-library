@@ -99,6 +99,18 @@ def download_file(
     if destination.exists():
         if _existing_file_matches(destination, expected_size, expected_sha256):
             print(f"Already present; available validation checks passed: {destination.name}")
+            if progress_callback:
+                existing_size = destination.stat().st_size
+                progress_callback({
+                    "stage": "downloading",
+                    "message": f"{destination.name} is already present.",
+                    "asset_name": destination.name,
+                    "downloaded_bytes": existing_size,
+                    "total_bytes": expected_size or existing_size,
+                    "speed_bytes_per_second": 0,
+                    "asset_completed": True,
+                    "asset_already_present": True
+                })
             return (destination, False) if return_status else destination
         print(f"Existing file failed validation; downloading again: {destination.name}")
         destination.unlink()
