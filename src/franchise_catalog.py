@@ -75,6 +75,7 @@ def load_catalog(catalog_path, seed_path=None, legacy_names=()):
             "custom": bool(item.get("custom", False)),
         })
         seen.add(key)
+        seen.update(_key(alias) for alias in aliases)
 
     if seed_path and Path(seed_path).is_file():
         seed = json.loads(Path(seed_path).read_text(encoding="utf-8"))
@@ -182,6 +183,7 @@ def update_franchise(
     if clean_type not in FRANCHISE_TYPES:
         raise ValueError("Choose a valid franchise type.")
 
+    previous_name = target["name"]
     cleaned_aliases = target.get("aliases", []) if aliases is None else aliases
     if not isinstance(cleaned_aliases, list):
         raise ValueError("Franchise aliases must be supplied as a list.")
@@ -194,6 +196,9 @@ def update_franchise(
             continue
         seen_aliases.add(alias_key)
         normalized_aliases.append(alias_name)
+
+    if _key(previous_name) != _key(clean_name) and _key(previous_name) not in seen_aliases:
+        normalized_aliases.append(previous_name)
 
     target_key = _key(target["name"])
     for other in entries:
@@ -208,7 +213,6 @@ def update_franchise(
         if _key(other["name"]) in {_key(value) for value in normalized_aliases}:
             raise ValueError("An alias cannot match another franchise name.")
 
-    previous_name = target["name"]
     target.update({
         "name": clean_name,
         "type": clean_type,
