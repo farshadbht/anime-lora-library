@@ -583,6 +583,8 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 "<html>legacy page</html>", encoding="utf-8"
             )
             (current_page_folder / "index.html").write_text(
+                'const MODEL_ENTRY_ID = null; '
+                '<a href="/downloads/index.html">Library</a> '
                 '<button class="open-folder-button">Open LoRA Folder</button>',
                 encoding="utf-8"
             )
@@ -591,7 +593,9 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 with patch.object(
                     library_server_module,
                     "generate_offline_site",
-                    side_effect=lambda folder: (folder / "index.html").write_text(
+                    side_effect=lambda folder, entry_id=None: (folder / "index.html").write_text(
+                        f'const MODEL_ENTRY_ID = {json.dumps(entry_id)}; '
+                        '<a href="/downloads/index.html">Library</a> '
                         '<button class="open-folder-button">Open LoRA Folder</button>',
                         encoding="utf-8"
                     )
@@ -599,7 +603,7 @@ class OfflinePageRefreshTests(unittest.TestCase):
                     refreshed = library_server_module.refresh_offline_pages()
 
             self.assertEqual(refreshed, 1)
-            generate_page.assert_called_once_with(old_page_folder)
+            generate_page.assert_called_once_with(old_page_folder, entry_id=None)
             self.assertIn(
                 "open-folder-button",
                 (old_page_folder / "index.html").read_text(encoding="utf-8")

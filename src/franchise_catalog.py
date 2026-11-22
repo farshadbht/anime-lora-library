@@ -86,6 +86,14 @@ def load_catalog(catalog_path, seed_path=None, legacy_names=()):
         })
         seen.add(key)
 
+    # A renamed seeded franchise keeps its former canonical name as an alias.
+    # Do not re-import that old name from the seed catalog on the next load.
+    existing_aliases = {
+        _key(alias)
+        for entry in normalized
+        for alias in entry.get("aliases", [])
+    }
+
     if seed_path and Path(seed_path).is_file():
         seed = json.loads(Path(seed_path).read_text(encoding="utf-8"))
         seed_entries = seed.get("entries", []) if isinstance(seed, dict) else []
@@ -93,7 +101,7 @@ def load_catalog(catalog_path, seed_path=None, legacy_names=()):
             if not isinstance(item, dict):
                 continue
             key = _key(item.get("name"))
-            if key and key not in seen:
+            if key and key not in seen and key not in existing_aliases:
                 seed_aliases = []
                 alias_keys = {key}
                 raw_aliases = item.get("aliases", [])

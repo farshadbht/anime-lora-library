@@ -190,7 +190,11 @@ def generate():
                 ):
                     image_url = character_file_url(character, images[0])
                 else:
-                    image_url = local_url(images[0].relative_to(ROOT))
+                    image_url = local_url(
+                        images[0].resolve(strict=False).relative_to(
+                            ROOT.resolve(strict=False)
+                        )
+                    )
                 preview_html = (
                     f'<img class="hover-preview" '
                     f'src="{escape(image_url, quote=True)}" '
