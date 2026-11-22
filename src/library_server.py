@@ -806,6 +806,7 @@ def update_storage_directory(path):
     DOWNLOADS = new_root
     library_generator.ROOT = DOWNLOADS
     library_generator.CONFIG = LIBRARY_PATH
+    refresh_offline_pages()
     generate()
     return {"success": True, "download_directory": str(DOWNLOADS)}
 
