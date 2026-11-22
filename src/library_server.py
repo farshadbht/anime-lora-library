@@ -43,7 +43,7 @@ DOWNLOADS = DATA_ROOT / "downloads"
 LIBRARY_PATH = canonical_library_file(DATA_ROOT)
 PAGE_CACHE_PATH = DATA_ROOT / "config" / "library_pages"
 CATALOG_PATH = DATA_ROOT / "config" / "franchise_catalog.json"
-CATALOG_SEED_PATH = PROJECT_ROOT / "data" / "franchise_catalog_seed.json
+CATALOG_SEED_PATH = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
 DOWNLOAD_JOBS = DownloadJobManager(max_workers=1)
 
 
