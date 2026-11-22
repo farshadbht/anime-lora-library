@@ -10,7 +10,7 @@ def read_json(path):
         return json.load(file)
 
 
-def generate_offline_site(model_folder):
+def generate_offline_site(model_folder, entry_id=None):
     root = Path(model_folder)
 
     model = read_json(root / "Metadata.json")
@@ -218,6 +218,7 @@ def generate_offline_site(model_folder):
 
     # Keep the folder name as data for the local folder-opening endpoint.
     model_folder_name = json.dumps(root.name)
+    model_entry_id = json.dumps(str(entry_id) if entry_id else None)
 
     # Generate complete HTML page
     page = f"""<!DOCTYPE html>
@@ -505,7 +506,7 @@ footer {{
 <header>
 
     <div class="header-actions">
-        <a class="back-button" href="../index.html">&#8592; Back to Library</a>
+        <a class="back-button" href="/downloads/index.html">&#8592; Back to Library</a>
         <button class="open-folder-button" type="button"
                 onclick="openModelFolder(this)">Open LoRA Folder</button>
     </div>
@@ -563,6 +564,7 @@ footer {{
 <script>
 
 const MODEL_FOLDER = {model_folder_name};
+const MODEL_ENTRY_ID = {model_entry_id};
 
 async function openModelFolder(button) {{
     const originalText = button.textContent;
@@ -573,7 +575,7 @@ async function openModelFolder(button) {{
         const response = await fetch("/open-folder", {{
             method: "POST",
             headers: {{ "Content-Type": "application/json" }},
-            body: JSON.stringify({{ folder: MODEL_FOLDER }})
+            body: JSON.stringify({{ folder: MODEL_FOLDER, entry_id: MODEL_ENTRY_ID }})
         }});
         const result = await response.json();
 
