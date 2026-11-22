@@ -82,6 +82,30 @@ def scan_import_folder(folder):
 
     candidates = []
 
+    # A previously downloaded Civitai archive is already one logical model:
+    # group checkpoint files across its version subfolders into one entry.
+    if (root / "Metadata.json").is_file() and (root / "ArchiveIndex.json").is_file():
+        archive_files = sorted(
+            path for path in root.rglob("*")
+            if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
+        )
+        if archive_files:
+            archive_candidate = _candidate(root, root, archive_files, "civitai_archive")
+            try:
+                metadata = json.loads((root / "Metadata.json").read_text(encoding="utf-8"))
+                if isinstance(metadata, dict) and metadata.get("name"):
+                    archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
+            except (OSError, json.JSONDecodeError):
+                pass
+            candidates.append(archive_candidate)
+            return {
+                "root": str(root),
+                "candidate_count": 1,
+                "checkpoint_count": archive_candidate["file_count"],
+                "total_bytes": archive_candidate["total_bytes"],
+                "candidates": candidates,
+            }
+
     # Files placed directly in the selected folder are treated individually,
     # as requested. They are not silently combined into one model.
     for file_path in _checkpoint_files(root):
