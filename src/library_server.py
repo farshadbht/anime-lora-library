@@ -24,8 +24,7 @@ from offline_site import generate_offline_site
 import generate_library as library_generator
 from generate_library import generate
 from franchise_catalog import (
-    load_catalog, find_franchise, add_franchise, update_franchise,
-    add_franchise_alias, FRANCHISE_TYPES
+    load_catalog, find_franchise, add_franchise, update_franchise
 )
 from download_jobs import DownloadJobManager
 from library_storage import (
