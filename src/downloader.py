@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import sys
 import time
 from pathlib import Path
 from urllib.parse import urlparse, unquote
@@ -10,6 +11,21 @@ from tqdm import tqdm
 
 
 CHUNK_SIZE = 1024 * 1024
+
+
+def _safe__safe_print(*values, sep=" ", end="\n", file=None, flush=False):
+    """Print diagnostics without letting a legacy console encoding abort downloads."""
+    stream = file if file is not None else sys.stdout
+    message = sep.join(str(value) for value in values) + end
+    encoding = getattr(stream, "encoding", None)
+    if encoding:
+        try:
+            message.encode(encoding)
+        except (LookupError, UnicodeEncodeError):
+            message = message.encode(encoding, errors="backslashreplace").decode(encoding)
+    stream.write(message)
+    if flush:
+        stream.flush()
 
 
 def safe_filename(name, max_length=180):
@@ -98,7 +114,7 @@ def download_file(
 
     if destination.exists():
         if _existing_file_matches(destination, expected_size, expected_sha256):
-            print(f"Already present; available validation checks passed: {destination.name}")
+            _safe_print(f"Already present; available validation checks passed: {destination.name}")
             if progress_callback:
                 existing_size = destination.stat().st_size
                 progress_callback({
@@ -112,7 +128,7 @@ def download_file(
                     "asset_already_present": True
                 })
             return (destination, False) if return_status else destination
-        print(f"Existing file failed validation; downloading again: {destination.name}")
+        _safe_print(f"Existing file failed validation; downloading again: {destination.name}")
         destination.unlink()
 
     existing_size = partial.stat().st_size if partial.exists() else 0
@@ -129,7 +145,7 @@ def download_file(
     ):
         if _existing_file_matches(partial, expected_size, expected_sha256):
             partial.replace(destination)
-            print(f"Recovered completed partial download: {destination.name}")
+            _safe_print(f"Recovered completed partial download: {destination.name}")
             return (destination, True) if return_status else destination
         partial.unlink()
         existing_size = 0
@@ -155,7 +171,7 @@ def download_file(
                 and _existing_file_matches(partial, expected_size, expected_sha256)
             ):
                 partial.replace(destination)
-                print(f"Recovered completed partial download: {destination.name}")
+                _safe_print(f"Recovered completed partial download: {destination.name}")
                 return (destination, True) if return_status else destination
 
         response.raise_for_status()
@@ -207,7 +223,8 @@ def download_file(
                 unit="B",
                 unit_scale=True,
                 desc=description,
-                leave=True
+                leave=True,
+                ascii=True
             ) as progress:
                 for chunk in response.iter_content(CHUNK_SIZE):
                     if not chunk:
@@ -341,11 +358,11 @@ def download_version_assets(
                 "version_name": version_name
             })
 
-    print(f"\n========== {version_name} ==========")
+    _safe_print(f"\n========== {version_name} ==========")
 
     if options["model_files"]:
         files_folder.mkdir(parents=True, exist_ok=True)
-        print("\nDownloading model files...")
+        _safe_print("\nDownloading model files...")
         used_names = set()
 
         for index, model_file in enumerate(version.get("files", []), 1):
@@ -383,15 +400,15 @@ def download_version_assets(
                 results[key].append(str(path))
             except Exception as error:
                 message = f"Model file {destination.name}: {error}"
-                print(f"ERROR: {message}")
+                _safe_print(f"ERROR: {message}")
                 results["errors"].append(message)
     else:
         results["files_skipped"] = len(version.get("files", []))
-        print("\nModel file downloads disabled in settings.")
+        _safe_print("\nModel file downloads disabled in settings.")
 
     if options["images"]:
         images_folder.mkdir(parents=True, exist_ok=True)
-        print("\nDownloading gallery images...")
+        _safe_print("\nDownloading gallery images...")
         image_session = requests.Session()
         image_session.headers.update({"User-Agent": "CivitaiLoRADownloader/1.0"})
 
@@ -450,21 +467,21 @@ def download_version_assets(
                     results[key].append(str(path))
                 except Exception as error:
                     message = f"Image {index}: {error}"
-                    print(f"ERROR: {message}")
+                    _safe_print(f"ERROR: {message}")
                     results["errors"].append(message)
         finally:
             image_session.close()
     else:
         results["images_skipped"] = len(version.get("images", []))
-        print("\nImage downloads disabled in settings.")
+        _safe_print("\nImage downloads disabled in settings.")
 
-    print(f"\nVersion {version_id} download summary:")
-    print(f"Files downloaded: {len(results['files_downloaded'])}")
-    print(f"Files already present: {len(results['files_already_present'])}")
-    print(f"Images downloaded: {len(results['images_downloaded'])}")
-    print(f"Images already present: {len(results['images_already_present'])}")
-    print(f"Files skipped: {results['files_skipped']}")
-    print(f"Images skipped: {results['images_skipped']}")
-    print(f"Errors: {len(results['errors'])}")
+    _safe_print(f"\nVersion {version_id} download summary:")
+    _safe_print(f"Files downloaded: {len(results['files_downloaded'])}")
+    _safe_print(f"Files already present: {len(results['files_already_present'])}")
+    _safe_print(f"Images downloaded: {len(results['images_downloaded'])}")
+    _safe_print(f"Images already present: {len(results['images_already_present'])}")
+    _safe_print(f"Files skipped: {results['files_skipped']}")
+    _safe_print(f"Images skipped: {results['images_skipped']}")
+    _safe_print(f"Errors: {len(results['errors'])}")
 
     return results
