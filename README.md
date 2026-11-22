@@ -52,10 +52,10 @@ You can configure the key after installing the application; it is not required b
 1. Sign in to https://civitai.com/.
 2. Open https://civitai.com/user/account and locate the API Keys section.
 3. Create or copy your API key.
-4. Open Anime LoRA Library and select Manage Library → Settings.
+4. Open Anime LoRA Library and select Settings on the main page.
 5. Paste the key into Civitai API key, select Save Key, then select Test Connection.
 
-The Settings page also lets you show the text while entering it, replace the saved key, or remove it. Public browsing may work without a key; authenticated downloads require a valid key when Civitai or a model creator requires authentication.
+The Civitai API Key page also lets you show the text while entering it, replace the saved key, or remove it. Public browsing may work without a key; authenticated downloads require a valid key when Civitai or a model creator requires authentication.
 
 **Key storage and privacy:** the key is stored locally as plain text in config/settings.json inside the user-data directory (for packaged installations, %LOCALAPPDATA%\Anime LoRA Library\config\settings.json). The app masks the input by default and does not send the saved key back to the browser UI, but the file itself is not encrypted. Protect your Windows account and do not share, upload, or commit this file. The key is sent to Civitai in the HTTP Authorization header for authenticated API requests; it is not sent to this project's GitHub repository.
 
