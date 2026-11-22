@@ -94,6 +94,14 @@ def generate():
     settings_path = PROJECT_ROOT / "config" / "settings.json"
     settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
     download_directory = str(ROOT)
+    managed_roots = [ROOT.resolve(strict=False)]
+    for configured_root in settings.get("managed_download_directories", []):
+        try:
+            candidate_root = Path(configured_root).expanduser().resolve(strict=False)
+            if candidate_root not in managed_roots:
+                managed_roots.append(candidate_root)
+        except (TypeError, OSError):
+            continue
     catalog_path = PROJECT_ROOT / "config" / "franchise_catalog.json"
     catalog_seed_path = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
     franchise_catalog = load_catalog(
@@ -120,7 +128,7 @@ def generate():
             index_page = folder / "index.html"
             versions_folder = folder / "Versions"
 
-            if not index_page.exists():
+            if not index_page.exists() and character.get("storage_type") != "external":
                 print(f"WARNING: Missing index.html: {folder}")
                 continue
 
@@ -283,36 +291,40 @@ def generate():
 
     archived_models = []
     library_folders = {
-        character.get("folder")
+        str(character_folder(character).resolve(strict=False))
         for anime in data.get("anime", [])
         for character in anime.get("characters", [])
     }
+    seen_archives = set()
 
-    for folder in sorted(ROOT.iterdir(), key=lambda item: item.name.casefold()):
-        if not folder.is_dir():
+    for managed_root in managed_roots:
+        if not managed_root.is_dir():
             continue
-        if not (folder / "Metadata.json").is_file():
-            continue
-        if not (folder / "ArchiveIndex.json").is_file():
-            continue
+        for folder in sorted(managed_root.iterdir(), key=lambda item: item.name.casefold()):
+            if not folder.is_dir():
+                continue
+            resolved_folder = folder.resolve(strict=False)
+            folder_key = str(resolved_folder).casefold()
+            if folder_key in seen_archives:
+                continue
+            if not (folder / "Metadata.json").is_file() or not (folder / "ArchiveIndex.json").is_file():
+                continue
 
-        try:
-            metadata = json.loads(
-                (folder / "Metadata.json").read_text(encoding="utf-8")
-            )
-        except (OSError, json.JSONDecodeError):
-            continue
+            try:
+                metadata = json.loads(
+                    (folder / "Metadata.json").read_text(encoding="utf-8")
+                )
+            except (OSError, json.JSONDecodeError):
+                continue
 
-        raw_name = str(metadata.get("name") or folder.name)
-        display_name = raw_name.split("/", 1)[0].strip()
-        if not display_name:
-            display_name = folder.name
-
-        archived_models.append({
-            "name": display_name,
-            "folder": folder.name,
-            "in_library": folder.name in library_folders
-        })
+            raw_name = str(metadata.get("name") or folder.name)
+            display_name = raw_name.split("/", 1)[0].strip() or folder.name
+            archived_models.append({
+                "name": display_name,
+                "folder": str(resolved_folder),
+                "in_library": str(resolved_folder) in library_folders
+            })
+            seen_archives.add(folder_key)
 
     archive_options = "".join(
         f'<option value="{escape(item["folder"], quote=True)}">'
@@ -511,7 +523,7 @@ footer {
 .import-candidate.duplicate{border-color:#8b5c35}.import-candidate .duplicate-label{color:#e5b47a}
 .franchise-card{position:relative;padding-right:85px}.franchise-edit{position:absolute;right:10px;top:10px;padding:6px 9px;background:#393044;color:#e2d1fa;font-size:10px}
 @media(max-width:650px){.storage-row,.import-footer{grid-template-columns:1fr}.import-candidate{align-items:flex-start}.franchise-card{padding-right:13px}.franchise-edit{position:static;margin-top:8px}}
-@media(max-width:900px){.workspace{grid-template-columns:1fr}.manage-nav{position:static;grid-template-columns:repeat(4,minmax(0,1fr))}.manage-nav button{justify-content:center;padding:10px 5px}.manage-nav .nav-label{display:none}.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:900px){.workspace{grid-template-columns:1fr}.manage-nav{position:static;grid-template-columns:repeat(5,minmax(0,1fr))}.manage-nav button{justify-content:center;padding:10px 5px}.manage-nav .nav-label{display:none}.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.inventory-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.inventory-card img,.inventory-card-placeholder{height:105px}}
 
 @media (max-width: 760px) {
