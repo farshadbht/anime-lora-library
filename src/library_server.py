@@ -756,6 +756,29 @@ def update_storage_directory(path):
     return {"success": True, "download_directory": str(DOWNLOADS)}
 
 
+
+
+def create_franchise(name, franchise_type):
+    entry = add_franchise(
+        CATALOG_PATH, name, franchise_type, CATALOG_SEED_PATH
+    )
+    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    if not any(
+        item.get("name", "").casefold() == entry["name"].casefold()
+        for item in library.get("anime", [])
+    ):
+        library.setdefault("anime", []).append({
+            "name": entry["name"],
+            "characters": []
+        })
+        LIBRARY_PATH.write_text(
+            json.dumps(library, ensure_ascii=False, indent=2),
+            encoding="utf-8"
+        )
+    generate()
+    return {"success": True, "franchise": entry}
+
+
 def edit_franchise(current_name, new_name, franchise_type, aliases):
     """Edit catalog data and keep the library's franchise section in sync."""
     result = update_franchise(
@@ -1194,6 +1217,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/storage-settings",
             "/library-health",
             "/edit-franchise",
+            "/create-franchise",
             "/move-characters"
         ):
             self.send_error(404)
@@ -1229,6 +1253,11 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     data.get("name", ""),
                     data.get("type", ""),
                     data.get("aliases", [])
+                )
+            elif route == "/create-franchise":
+                result = create_franchise(
+                    data.get("name", ""),
+                    data.get("type", "")
                 )
             elif route == "/move-characters":
                 result = move_characters(
