@@ -1643,10 +1643,6 @@ footer {{
     <h1>My Franchise LoRA Library</h1>
     <p>Personal Offline Collection</p>
     <nav class="header-actions" aria-label="Main navigation">
-        <a class="manage-link" href="manage.html" title="Manage characters, franchises, archives, and imports">
-            <span class="trash-icon">&#9638;</span>
-            <span>Manage Library</span>
-        </a>
         <a class="manage-link" href="manage.html?view=settings" title="Configure your Civitai API key">
             <span class="trash-icon">&#9881;</span>
             <span>Settings</span>
