@@ -43,6 +43,20 @@ class ExternalImportDiscoveryTests(unittest.TestCase):
             self.assertEqual(grouped[0]["file_count"], 2)
             self.assertEqual(grouped[0]["name"], "Character LoRA")
 
+    def test_version_named_subfolders_are_grouped_into_one_model_entry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "Model Folder"
+            for version in ("v1", "Version 2"):
+                folder = root / version
+                folder.mkdir(parents=True)
+                (folder / f"{version.replace(' ', '_')}.safetensors").write_bytes(version.encode())
+
+            result = scan_import_folder(root)
+
+            self.assertEqual(result["candidate_count"], 1)
+            self.assertEqual(result["candidates"][0]["group_kind"], "model_folder")
+            self.assertEqual(result["candidates"][0]["file_count"], 2)
+
     def test_existing_civitai_archive_is_one_candidate_across_versions(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "Existing LoRA"
