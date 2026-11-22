@@ -67,10 +67,10 @@ foreach ($folder in @("config", "downloads", "logs")) {
 
 # Library entries and settings can contain absolute paths rooted in the old install folder.
 # Rewrite only references to that old root; external model folders remain untouched.
-$SourceJsonPath = $SourceRoot.Replace('\', '\\')
-$TargetJsonPath = $TargetRoot.Replace('\', '\\')
-$SourceForwardPath = $SourceRoot.Replace('\', '/')
-$TargetForwardPath = $TargetRoot.Replace('\', '/')
+$SourceJsonPath = $SourceRoot.Replace('\', '\\') + '\\'
+$TargetJsonPath = $TargetRoot.Replace('\', '\\') + '\\'
+$SourceForwardPath = $SourceRoot.Replace('\', '/') + '/'
+$TargetForwardPath = $TargetRoot.Replace('\', '/') + '/'
 $Utf8NoBom = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
 
 foreach ($relativeFile in @("config\settings.json", "config\library.json")) {
