@@ -1,0 +1,72 @@
+import time
+import unittest
+
+from download_jobs import DownloadJobManager
+
+
+class DownloadJobManagerTests(unittest.TestCase):
+    def test_job_runs_in_background_and_exposes_progress(self):
+        manager = DownloadJobManager(max_workers=1)
+
+        def worker(progress_callback):
+            progress_callback({
+                "stage": "downloading",
+                "message": "Downloading fixture.safetensors...",
+                "asset_name": "fixture.safetensors",
+                "downloaded_bytes": 50,
+                "total_bytes": 100,
+                "speed_bytes_per_second": 25
+            })
+            return {"success": True, "model": "Fixture LoRA"}
+
+        job_id = manager.submit(worker)
+        deadline = time.monotonic() + 5
+        job = manager.get(job_id)
+
+        while job and job["status"] not in ("completed", "failed"):
+            if time.monotonic() >= deadline:
+                self.fail("Download job did not finish within the test timeout.")
+            time.sleep(0.01)
+            job = manager.get(job_id)
+
+        self.assertIsNotNone(job)
+        self.assertEqual(job["status"], "completed")
+        self.assertEqual(job["asset_name"], "fixture.safetensors")
+        self.assertEqual(job["asset_progress_percent"], 50)
+        self.assertEqual(job["eta_seconds"], 2)
+        self.assertEqual(job["result"]["model"], "Fixture LoRA")
+
+    def test_job_records_worker_errors(self):
+        manager = DownloadJobManager(max_workers=1)
+
+        def worker(progress_callback):
+            raise ValueError("fixture download error")
+
+        job_id = manager.submit(worker)
+        deadline = time.monotonic() + 5
+        job = manager.get(job_id)
+
+        while job and job["status"] not in ("completed", "failed"):
+            if time.monotonic() >= deadline:
+                self.fail("Failed download job did not finish within the test timeout.")
+            time.sleep(0.01)
+            job = manager.get(job_id)
+
+        self.assertIsNotNone(job)
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual(job["error"], "fixture download error")
+
+    def test_job_snapshots_do_not_mutate_internal_state(self):
+        manager = DownloadJobManager(max_workers=1)
+
+        def worker(progress_callback):
+            return {"success": True}
+
+        job_id = manager.submit(worker)
+        snapshot = manager.get(job_id)
+        snapshot["status"] = "tampered"
+        self.assertNotEqual(manager.get(job_id)["status"], "tampered")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
