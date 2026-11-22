@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from src.library_storage import (
     configured_download_directory,
@@ -15,6 +16,9 @@ from src.franchise_catalog import (
     load_catalog,
     update_franchise,
 )
+from src.external_model_page import generate_external_model_page
+from src import library_server as library_server_module
+from src import generate_library as library_generator
 
 
 class ExternalImportDiscoveryTests(unittest.TestCase):
@@ -184,6 +188,150 @@ class FranchiseEditingTests(unittest.TestCase):
             add_franchise(catalog, "Second", "Video Game")
             with self.assertRaisesRegex(ValueError, "already uses"):
                 update_franchise(catalog, "First", "Second", "Anime / Manga", [])
+
+
+class ExternalImportRegistrationTests(unittest.TestCase):
+    def test_import_registers_without_moving_source_files_and_skips_duplicate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source = base / "source"
+            model_folder = source / "Character LoRA"
+            model_folder.mkdir(parents=True)
+            checkpoint_a = model_folder / "character_v1.safetensors"
+            checkpoint_b = model_folder / "character_v2.safetensors"
+            checkpoint_a.write_bytes(b"checkpoint-a")
+            checkpoint_b.write_bytes(b"checkpoint-b")
+            library_path = base / "config" / "library.json"
+            library_path.parent.mkdir(parents=True)
+            library_path.write_text(json.dumps({"anime": []}), encoding="utf-8")
+            catalog_path = base / "config" / "franchise_catalog.json"
+            pages = base / "config" / "library_pages"
+
+            scan = scan_import_folder(source)
+            candidate_key = scan["candidates"][0]["candidate_key"]
+
+            with (
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "DOWNLOADS", base / "downloads"),
+                patch.object(library_server_module, "CATALOG_PATH", catalog_path),
+                patch.object(library_server_module, "CATALOG_SEED_PATH", base / "seed.json"),
+                patch.object(library_server_module, "PAGE_CACHE_PATH", pages),
+                patch.object(library_server_module, "generate") as generate_mock,
+            ):
+                first = library_server_module.import_external_models(
+                    source, [candidate_key], "Example Anime", "Anime / Manga"
+                )
+                second = library_server_module.import_external_models(
+                    source, [candidate_key], "Example Anime", "Anime / Manga"
+                )
+
+            self.assertEqual(first["imported_count"], 1)
+            self.assertEqual(first["skipped_count"], 0)
+            self.assertEqual(second["imported_count"], 0)
+            self.assertEqual(second["skipped_count"], 1)
+            self.assertEqual(checkpoint_a.read_bytes(), b"checkpoint-a")
+            self.assertEqual(checkpoint_b.read_bytes(), b"checkpoint-b")
+            saved = json.loads(library_path.read_text(encoding="utf-8"))
+            entry = saved["anime"][0]["characters"][0]
+            self.assertEqual(entry["storage_type"], "external")
+            self.assertEqual(entry["storage_path"], str(model_folder.resolve()))
+            self.assertEqual(entry["checkpoint_files"], [
+                "character_v1.safetensors", "character_v2.safetensors"
+            ])
+            self.assertTrue((pages / entry["id"] / "index.html").is_file())
+            self.assertEqual(generate_mock.call_count, 2)
+
+    def test_external_model_page_links_to_source_files_without_copying_them(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "external"
+            root.mkdir()
+            checkpoint = root / "model.safetensors"
+            checkpoint.write_bytes(b"model")
+            image_file = root / "preview.png"
+            image_file.write_bytes(b"image")
+            page_path = Path(temporary) / "cache" / "entry" / "index.html"
+            entry = {
+                "id": "entry",
+                "name": "External Model",
+                "storage_path": str(root),
+                "checkpoint_files": ["model.safetensors"],
+                "metadata": {"creator": {"username": "creator"}, "description": "Example"}
+            }
+
+            generate_external_model_page(entry, page_path)
+            page = page_path.read_text(encoding="utf-8")
+
+            self.assertIn("/library-files/entry/model.safetensors", page)
+            self.assertIn("/library-files/entry/preview.png", page)
+            self.assertTrue(checkpoint.is_file())
+            self.assertTrue(image_file.is_file())
+
+
+class ExternalLibraryRenderingTests(unittest.TestCase):
+    def test_external_entry_renders_without_an_index_page_inside_source_folder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / "downloads"
+            downloads.mkdir()
+            external = root / "external" / "Model Folder"
+            external.mkdir(parents=True)
+            (external / "model.safetensors").write_bytes(b"weights")
+            (external / "preview.png").write_bytes(b"image")
+            config = root / "config"
+            config.mkdir()
+            library_path = config / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{
+                    "name": "Example",
+                    "characters": [{
+                        "id": "entry-1",
+                        "name": "Model Folder",
+                        "folder": "external:entry-1",
+                        "storage_type": "external",
+                        "storage_path": str(external),
+                        "checkpoint_files": ["model.safetensors"],
+                        "metadata": {"creator": {"username": "artist"}}
+                    }]
+                }]
+            }), encoding="utf-8")
+
+            with (
+                patch.object(library_generator, "ROOT", downloads),
+                patch.object(library_generator, "CONFIG", library_path),
+                patch.object(library_generator, "PROJECT_ROOT", root),
+            ):
+                library_generator.generate()
+
+            main_page = (downloads / "index.html").read_text(encoding="utf-8")
+            manage_page = (downloads / "manage.html").read_text(encoding="utf-8")
+            self.assertIn("/library-pages/entry-1/index.html", main_page)
+            self.assertIn("/library-files/entry-1/preview.png", main_page)
+            self.assertIn("/library-pages/entry-1/index.html", manage_page)
+            self.assertFalse((external / "index.html").exists())
+
+
+class NestedArchiveDiscoveryTests(unittest.TestCase):
+    def test_nested_civitai_archive_is_grouped_as_one_candidate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "Downloaded Character"
+            for version in ("A", "B"):
+                files = archive / "Versions" / f"Version {version}" / "Files"
+                files.mkdir(parents=True)
+                (files / f"{version}.safetensors").write_bytes(version.encode())
+            (archive / "Metadata.json").write_text(
+                json.dumps({"id": 77, "name": "Downloaded Character"}),
+                encoding="utf-8"
+            )
+            (archive / "ArchiveIndex.json").write_text(
+                json.dumps({"versions": []}), encoding="utf-8"
+            )
+
+            result = scan_import_folder(root)
+
+            self.assertEqual(result["candidate_count"], 1)
+            self.assertEqual(result["candidates"][0]["group_kind"], "civitai_archive")
+            self.assertEqual(result["candidates"][0]["file_count"], 2)
 
 
 if __name__ == "__main__":
