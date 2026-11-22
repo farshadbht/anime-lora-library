@@ -294,7 +294,11 @@ def generate():
                 ):
                     preview = character_file_url(character, preview_files[0])
                 else:
-                    preview = "/downloads/" + local_url(preview_files[0].relative_to(ROOT))
+                    preview = "/downloads/" + local_url(
+                        preview_files[0].resolve(strict=False).relative_to(
+                            ROOT.resolve(strict=False)
+                        )
+                    )
             characters.append({
                 "id": character.get("id", character["folder"]),
                 "name": character["name"], "folder": character["folder"],
