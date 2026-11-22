@@ -1,0 +1,232 @@
+"""Safe discovery and duplicate detection for externally stored LoRA files.
+
+This module never moves, renames, or writes into imported source folders.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+
+CHECKPOINT_EXTENSIONS = {".safetensors", ".ckpt", ".pt", ".pth", ".bin"}
+IGNORED_DIRECTORY_NAMES = {
+    ".git", ".venv", "__pycache__", ".cache", "node_modules",
+    "temp", "tmp", "thumbnails"
+}
+
+
+def canonical_path(value):
+    """Return a stable, case-insensitive path key suitable for Windows."""
+    return os.path.normcase(str(Path(value).expanduser().resolve(strict=False)))
+
+
+def sha256_file(path, chunk_size=1024 * 1024):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _checkpoint_files(directory):
+    try:
+        return sorted(
+            (
+                item for item in Path(directory).iterdir()
+                if item.is_file() and item.suffix.casefold() in CHECKPOINT_EXTENSIONS
+            ),
+            key=lambda item: item.name.casefold()
+        )
+    except OSError:
+        return []
+
+
+def _candidate(root, model_folder, files, group_kind):
+    resolved_files = [Path(item).resolve(strict=True) for item in files]
+    identity = "\n".join(canonical_path(item) for item in resolved_files)
+    key = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+    total_size = 0
+    for item in resolved_files:
+        try:
+            total_size += item.stat().st_size
+        except OSError:
+            pass
+
+    if group_kind == "loose_file":
+        name = resolved_files[0].stem
+        storage_path = resolved_files[0].parent
+    else:
+        name = Path(model_folder).name or Path(root).name
+        storage_path = Path(model_folder).resolve(strict=True)
+
+    return {
+        "candidate_key": key,
+        "name": name,
+        "group_kind": group_kind,
+        "folder": str(storage_path),
+        "storage_path": str(storage_path),
+        "checkpoint_files": [
+            str(item.relative_to(storage_path).as_posix())
+            for item in resolved_files
+        ],
+        "file_paths": [str(item) for item in resolved_files],
+        "file_count": len(resolved_files),
+        "total_bytes": total_size,
+    }
+
+
+def scan_import_folder(folder):
+    """Discover model folders recursively; root-level loose files stay separate."""
+    root = Path(folder).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("Choose an existing folder to scan.")
+
+    candidates = []
+
+    # Files placed directly in the selected folder are treated individually,
+    # as requested. They are not silently combined into one model.
+    for file_path in _checkpoint_files(root):
+        candidates.append(_candidate(root, root, [file_path], "loose_file"))
+
+    # A child folder containing one or more checkpoints becomes one entry.
+    # Nested folders are scanned independently, so separate models stay separate.
+    for current, directories, _files in os.walk(root):
+        current_path = Path(current)
+        directories[:] = sorted(
+            (
+                name for name in directories
+                if name.casefold() not in IGNORED_DIRECTORY_NAMES
+                and not name.startswith(".")
+            ),
+            key=str.casefold
+        )
+        if current_path == root:
+            continue
+        files = _checkpoint_files(current_path)
+        if files:
+            candidates.append(_candidate(root, current_path, files, "model_folder"))
+
+    candidates.sort(key=lambda item: (item["name"].casefold(), item["candidate_key"]))
+    return {
+        "root": str(root),
+        "candidate_count": len(candidates),
+        "checkpoint_count": sum(item["file_count"] for item in candidates),
+        "total_bytes": sum(item["total_bytes"] for item in candidates),
+        "candidates": candidates,
+    }
+
+
+def _entry_checkpoint_paths(entry, managed_root):
+    """Yield known checkpoint paths for managed and imported library entries."""
+    stored = entry.get("checkpoint_files")
+    storage_path = entry.get("storage_path")
+    if isinstance(stored, list) and storage_path:
+        base = Path(storage_path)
+        for item in stored:
+            if not isinstance(item, str):
+                continue
+            candidate = Path(item)
+            if not candidate.is_absolute():
+                candidate = base / candidate
+            yield candidate
+        return
+
+    folder = entry.get("folder")
+    if isinstance(folder, str) and folder:
+        path = Path(folder)
+        if not path.is_absolute():
+            path = Path(managed_root) / path
+        files_root = path / "Versions"
+        if files_root.is_dir():
+            for candidate in files_root.glob("*/Files/*"):
+                if candidate.is_file() and candidate.suffix.casefold() in CHECKPOINT_EXTENSIONS:
+                    yield candidate
+
+
+def _entry_model_id(entry, managed_root):
+    if entry.get("civitai_model_id") is not None:
+        return str(entry["civitai_model_id"])
+    storage = entry.get("storage_path")
+    folder = Path(storage) if storage else Path(entry.get("folder", ""))
+    if not folder.is_absolute():
+        folder = Path(managed_root) / folder
+    metadata_path = folder / "Metadata.json"
+    if metadata_path.is_file():
+        try:
+            payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+            value = payload.get("id") if isinstance(payload, dict) else None
+            return str(value) if value is not None else None
+        except (OSError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def find_import_duplicates(candidates, library, managed_root):
+    """Find path, Civitai ID, and content duplicates without hashing every file."""
+    existing_paths = {}
+    existing_by_size = {}
+    existing_model_ids = {}
+
+    for franchise in library.get("anime", []):
+        for entry in franchise.get("characters", []):
+            entry_id = entry.get("id") or entry.get("folder")
+            model_id = _entry_model_id(entry, managed_root)
+            if model_id:
+                existing_model_ids.setdefault(model_id, []).append(entry_id)
+            for file_path in _entry_checkpoint_paths(entry, managed_root):
+                try:
+                    resolved = file_path.resolve(strict=True)
+                    if not resolved.is_file():
+                        continue
+                    existing_paths[canonical_path(resolved)] = entry_id
+                    existing_by_size.setdefault(resolved.stat().st_size, []).append(
+                        (resolved, entry_id)
+                    )
+                except OSError:
+                    continue
+
+    hash_cache = {}
+
+    def cached_hash(path):
+        key = canonical_path(path)
+        if key not in hash_cache:
+            hash_cache[key] = sha256_file(path)
+        return hash_cache[key]
+
+    duplicate_map = {}
+    for candidate in candidates:
+        matches = []
+        for file_path in candidate["file_paths"]:
+            path = Path(file_path)
+            key = canonical_path(path)
+            if key in existing_paths:
+                matches.append({"kind": "same_path", "entry": existing_paths[key]})
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            for existing_path, entry_id in existing_by_size.get(size, []):
+                try:
+                    if cached_hash(path) == cached_hash(existing_path):
+                        matches.append({"kind": "same_content", "entry": entry_id})
+                        break
+                except OSError:
+                    continue
+
+        metadata_path = Path(candidate["storage_path"]) / "Metadata.json"
+        if metadata_path.is_file():
+            try:
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                model_id = metadata.get("id") if isinstance(metadata, dict) else None
+                if model_id is not None and str(model_id) in existing_model_ids:
+                    matches.append({
+                        "kind": "same_civitai_model",
+                        "entry": existing_model_ids[str(model_id)][0]
+                    })
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        if matches:
+            duplicate_map[candidate["candidate_key"]] = matches
+
+    return duplicate_map
