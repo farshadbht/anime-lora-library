@@ -768,6 +768,20 @@ def library_health_check():
                         "path": str(root)
                     })
                     continue
+                if entry.get("storage_type") != "external":
+                    for required_file, issue_name in (
+                        ("Metadata.json", "missing_metadata"),
+                        ("ArchiveIndex.json", "missing_archive_index"),
+                        ("index.html", "missing_offline_page")
+                    ):
+                        if not (root / required_file).is_file():
+                            issues.append({
+                                "entry_id": entry.get("id") or entry.get("folder"),
+                                "name": entry.get("name"),
+                                "franchise": franchise.get("name"),
+                                "issue": issue_name,
+                                "path": str(root / required_file)
+                            })
                 for checkpoint in checkpoint_paths_for_entry(entry, DOWNLOADS):
                     if not checkpoint.is_file():
                         issues.append({
