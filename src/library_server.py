@@ -759,12 +759,12 @@ def library_health_check():
             checked += 1
             try:
                 root = resolve_entry_storage_path(entry, DOWNLOADS)
-                if not root.exists():
+                if not root.is_dir():
                     issues.append({
                         "entry_id": entry.get("id") or entry.get("folder"),
                         "name": entry.get("name"),
                         "franchise": franchise.get("name"),
-                        "issue": "missing_folder",
+                        "issue": "missing_folder" if not root.exists() else "invalid_location",
                         "path": str(root)
                     })
                     continue
@@ -782,7 +782,16 @@ def library_health_check():
                                 "issue": issue_name,
                                 "path": str(root / required_file)
                             })
-                for checkpoint in checkpoint_paths_for_entry(entry, DOWNLOADS):
+                checkpoints = checkpoint_paths_for_entry(entry, DOWNLOADS)
+                if entry.get("storage_type") == "external" and not checkpoints:
+                    issues.append({
+                        "entry_id": entry.get("id") or entry.get("folder"),
+                        "name": entry.get("name"),
+                        "franchise": franchise.get("name"),
+                        "issue": "missing_checkpoint_reference",
+                        "path": str(root)
+                    })
+                for checkpoint in checkpoints:
                     if not checkpoint.is_file():
                         issues.append({
                             "entry_id": entry.get("id") or entry.get("folder"),
