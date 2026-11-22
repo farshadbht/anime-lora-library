@@ -1369,6 +1369,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
     def translate_path(self, path):
         parsed = urlparse(path)
         request_path = unquote(parsed.path)
+        if request_path == "/app-assets/app_logo.png":
+            return str((PROJECT_ROOT / "assets" / "app_logo.png").resolve(strict=False))
         if request_path.startswith("/downloads/") or request_path == "/downloads":
             relative = request_path[len("/downloads"):].lstrip("/")
             return str((DOWNLOADS / relative).resolve(strict=False))
@@ -1396,6 +1398,10 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
         try:
             requested_file = Path(self.translate_path(self.path)).resolve(strict=False)
+            if request_path == "/app-assets/app_logo.png":
+                expected_logo = (PROJECT_ROOT / "assets" / "app_logo.png").resolve(strict=False)
+                return requested_file == expected_logo and requested_file.is_file()
+
             if request_path == "/downloads" or request_path.startswith("/downloads/"):
                 requested_file.relative_to(DOWNLOADS.resolve())
                 return True
