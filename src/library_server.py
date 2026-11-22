@@ -18,6 +18,7 @@ sys.path.insert(0, str(SRC))
 
 from app_paths import resolve_data_root
 from api import CivitaiAPI
+from console_output import safe_print
 from organizer import create_model_archive, safe_name, save_download_report
 from downloader import download_version_assets
 from page_extractor import extract_model_page
@@ -153,7 +154,7 @@ def refresh_offline_pages():
                 generate_offline_site(folder, entry_id=entry_id)
                 refreshed += 1
             except Exception as error:
-                print(f"WARNING: Could not refresh model page for {folder.name}: {error}")
+                safe_print(f"WARNING: Could not refresh model page for {folder.name}: {error}")
     return refreshed
 
 
@@ -303,9 +304,9 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
     page_metadata["api_gallery_image_errors"] = (
         result.get("gallery_image_errors") or {}
     )
-    print("Civitai webpage extraction:", page_metadata.get("fetch_status"))
+    safe_print("Civitai webpage extraction:", page_metadata.get("fetch_status"))
     if page_metadata.get("error"):
-        print("Webpage extraction note:", page_metadata["error"])
+        safe_print("Webpage extraction note:", page_metadata["error"])
 
     report(
         "preparing",
@@ -1628,7 +1629,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             self.send_json(200, result)
 
         except Exception as error:
-            print(f"\nERROR: {error}")
+            safe_print(f"\nERROR: {error}")
             self.send_json(400, {
                 "success": False,
                 "error": str(error)
