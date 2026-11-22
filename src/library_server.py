@@ -4,7 +4,7 @@ import sys
 import shutil
 from pathlib import Path
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 
 PROJECT_ROOT = Path(
     os.environ.get(
@@ -22,6 +22,7 @@ from page_extractor import extract_model_page
 from offline_site import generate_offline_site
 from generate_library import generate
 from franchise_catalog import load_catalog, find_franchise, add_franchise
+from download_jobs import DownloadJobManager
 
 
 DOWNLOADS = PROJECT_ROOT / "downloads"
@@ -29,6 +30,7 @@ SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.json"
 LIBRARY_PATH = DOWNLOADS / "library.json"
 CATALOG_PATH = PROJECT_ROOT / "config" / "franchise_catalog.json"
 CATALOG_SEED_PATH = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
+DOWNLOAD_JOBS = DownloadJobManager(max_workers=1)
 
 
 def initialize_data():
@@ -145,7 +147,15 @@ def extract_character_name(model_name):
 
 
 
-def add_character(url, anime_name, franchise_type=None):
+def add_character(url, anime_name, franchise_type=None, progress_callback=None):
+    def report(stage, message, **details):
+        if progress_callback:
+            progress_callback({
+                "stage": stage,
+                "message": message,
+                **details
+            })
+
     if not url or not anime_name:
         raise ValueError("Both the Civitai URL and franchise/source are required.")
 
@@ -181,8 +191,14 @@ def add_character(url, anime_name, franchise_type=None):
     print("ADDING NEW CHARACTER")
     print("=" * 55)
 
+    report("fetching", "Retrieving model information from Civitai...")
     result = api.get_model_from_url(url)
     model = result["model"]
+    report(
+        "extracting",
+        "Model information received. Extracting additional webpage details...",
+        model_name=model.get("name", "Unknown Model")
+    )
     versions = result["versions"]
     selected_version_id = result.get("selected_version_id")
 
@@ -198,6 +214,11 @@ def add_character(url, anime_name, franchise_type=None):
     if page_metadata.get("error"):
         print("Webpage extraction note:", page_metadata["error"])
 
+    report(
+        "preparing",
+        "Preparing the local LoRA archive...",
+        model_name=model.get("name", "Unknown Model")
+    )
     model_id = model.get("id")
     model_name = model.get("name", "Unknown Model")
 
@@ -234,7 +255,7 @@ def add_character(url, anime_name, franchise_type=None):
 
     all_results = []
 
-    for version in versions:
+    for version_index, version in enumerate(versions, 1):
         folder_name = (
             f"{safe_name(version.get('name', 'Version'))}"
             f" [{version.get('id')}]"
@@ -242,16 +263,25 @@ def add_character(url, anime_name, franchise_type=None):
 
         version_folder = root / "Versions" / folder_name
 
+        report(
+            "downloading",
+            f"Downloading version {version_index} of {len(versions)}: {version.get('name', 'Version')}",
+            version_index=version_index,
+            version_total=len(versions),
+            version_name=version.get("name", "Version")
+        )
         results = download_version_assets(
             api,
             version,
             version_folder,
-            download_options=download_options
+            download_options=download_options,
+            progress_callback=progress_callback
         )
         results["version_id"] = version.get("id")
         results["version_name"] = version.get("name")
         all_results.append(results)
 
+    report("finalizing", "Downloads finished. Saving reports and generating offline pages...")
     download_report = save_download_report(
         root, all_results, download_options,
         selected_version_id=selected_version_id
@@ -291,6 +321,7 @@ def add_character(url, anime_name, franchise_type=None):
     )
 
     # Regenerate the main library page.
+    report("finalizing", "Refreshing the local library...")
     generate()
 
     total_files = sum(len(item["files_downloaded"]) for item in all_results)
@@ -768,7 +799,25 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             return False
 
     def do_GET(self):
-        if urlparse(self.path).path == "/app-settings":
+        parsed_url = urlparse(self.path)
+        if parsed_url.path == "/download-status":
+            job_id = parse_qs(parsed_url.query).get("job_id", [""])[0]
+            job = DOWNLOAD_JOBS.get(job_id)
+            if job is None:
+                self.send_json(404, {
+                    "success": False,
+                    "error": "Download job was not found."
+                })
+            else:
+                self.send_json(200, {"success": True, "job": job})
+            return
+        if parsed_url.path == "/download-jobs":
+            self.send_json(200, {
+                "success": True,
+                "jobs": DOWNLOAD_JOBS.list()
+            })
+            return
+        if parsed_url.path == "/app-settings":
             settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
             self.send_json(200, {
                 "success": True,
@@ -800,6 +849,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
         if route not in (
             "/add-character",
+            "/start-download",
             "/search-models",
             "/model-previews",
             "/content-preference",
@@ -821,6 +871,18 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
             if route == "/open-folder":
                 result = open_archive_folder(data.get("folder", ""))
+            elif route == "/start-download":
+                job_id = DOWNLOAD_JOBS.submit(
+                    add_character,
+                    data.get("url", "").strip(),
+                    data.get("anime", "").strip(),
+                    data.get("franchise_type")
+                )
+                result = {
+                    "success": True,
+                    "job_id": job_id,
+                    "message": "Download job queued."
+                }
             elif route == "/add-character":
                 result = add_character(
                     data.get("url", "").strip(),

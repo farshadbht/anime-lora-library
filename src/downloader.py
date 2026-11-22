@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import time
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 
@@ -79,7 +80,8 @@ def download_file(
     description="Downloading",
     expected_size=None,
     expected_sha256=None,
-    return_status=False
+    return_status=False,
+    progress_callback=None
 ):
     """
     Download atomically with validated resume support.
@@ -97,6 +99,18 @@ def download_file(
     if destination.exists():
         if _existing_file_matches(destination, expected_size, expected_sha256):
             print(f"Already present; available validation checks passed: {destination.name}")
+            if progress_callback:
+                existing_size = destination.stat().st_size
+                progress_callback({
+                    "stage": "downloading",
+                    "message": f"{destination.name} is already present.",
+                    "asset_name": destination.name,
+                    "downloaded_bytes": existing_size,
+                    "total_bytes": expected_size or existing_size,
+                    "speed_bytes_per_second": 0,
+                    "asset_completed": True,
+                    "asset_already_present": True
+                })
             return (destination, False) if return_status else destination
         print(f"Existing file failed validation; downloading again: {destination.name}")
         destination.unlink()
@@ -173,6 +187,18 @@ def download_file(
         total = range_total or (
             downloaded + response_length if response_length is not None else expected_size
         )
+        started_at = time.monotonic()
+        session_start_bytes = downloaded
+
+        if progress_callback:
+            progress_callback({
+                "stage": "downloading",
+                "message": f"Downloading {destination.name}...",
+                "asset_name": destination.name,
+                "downloaded_bytes": downloaded,
+                "total_bytes": total,
+                "speed_bytes_per_second": 0
+            })
 
         with partial.open(mode) as file:
             with tqdm(
@@ -188,6 +214,18 @@ def download_file(
                         continue
                     file.write(chunk)
                     progress.update(len(chunk))
+                    downloaded += len(chunk)
+                    if progress_callback:
+                        elapsed = max(time.monotonic() - started_at, 0.001)
+                        session_bytes = downloaded - session_start_bytes
+                        progress_callback({
+                            "stage": "downloading",
+                            "message": f"Downloading {destination.name}...",
+                            "asset_name": destination.name,
+                            "downloaded_bytes": downloaded,
+                            "total_bytes": total,
+                            "speed_bytes_per_second": int(session_bytes / elapsed)
+                        })
             file.flush()
 
     actual_size = partial.stat().st_size
@@ -209,6 +247,16 @@ def download_file(
             )
 
     partial.replace(destination)
+    if progress_callback:
+        progress_callback({
+            "stage": "downloading",
+            "message": f"Finished {destination.name}.",
+            "asset_name": destination.name,
+            "downloaded_bytes": actual_size,
+            "total_bytes": target_size or actual_size,
+            "speed_bytes_per_second": 0,
+            "asset_completed": True
+        })
     return (destination, True) if return_status else destination
 
 
@@ -251,7 +299,9 @@ def _model_file_destination(files_folder, model_file, index, used_names):
     return files_folder / filename
 
 
-def download_version_assets(api, version, version_folder, download_options=None):
+def download_version_assets(
+    api, version, version_folder, download_options=None, progress_callback=None
+):
     """
     Download selected assets for one model version.
 
@@ -282,6 +332,15 @@ def download_version_assets(api, version, version_folder, download_options=None)
 
     version_name = version.get("name", "Version")
     version_id = version.get("id")
+
+    def report_asset_progress(event, asset_type):
+        if progress_callback:
+            progress_callback({
+                **event,
+                "asset_type": asset_type,
+                "version_name": version_name
+            })
+
     print(f"\n========== {version_name} ==========")
 
     if options["model_files"]:
@@ -311,7 +370,10 @@ def download_version_assets(api, version, version_folder, download_options=None)
                         description=f"Model {index}",
                         expected_size=expected_size,
                         expected_sha256=expected_sha256,
-                        return_status=True
+                        return_status=True,
+                        progress_callback=lambda event: report_asset_progress(
+                            event, "model"
+                        )
                     )
                 finally:
                     if temporary_session is not None:
@@ -370,7 +432,10 @@ def download_version_assets(api, version, version_folder, download_options=None)
                         url,
                         destination,
                         description=f"Image {index}",
-                        return_status=True
+                        return_status=True,
+                        progress_callback=lambda event: report_asset_progress(
+                            event, "image"
+                        )
                     )
                     source_manifest.parent.mkdir(parents=True, exist_ok=True)
                     source_manifest.write_text(
