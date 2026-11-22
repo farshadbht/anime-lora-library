@@ -416,6 +416,47 @@ class NestedArchiveDiscoveryTests(unittest.TestCase):
             self.assertEqual(result["candidates"][0]["file_count"], 2)
 
 
+class ExternalFileServingSecurityTests(unittest.TestCase):
+    def test_external_route_only_serves_registered_checkpoints_and_images(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source = base / "external"
+            source.mkdir()
+            checkpoint = source / "model.safetensors"
+            checkpoint.write_bytes(b"model")
+            preview = source / "preview.png"
+            preview.write_bytes(b"image")
+            secret = source / "private.txt"
+            secret.write_text("not for serving", encoding="utf-8")
+            library_path = base / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{
+                    "name": "Example",
+                    "characters": [{
+                        "id": "entry",
+                        "name": "External",
+                        "storage_type": "external",
+                        "storage_path": str(source),
+                        "checkpoint_files": ["model.safetensors"]
+                    }]
+                }]
+            }), encoding="utf-8")
+
+            def allowed(path):
+                handler = object.__new__(library_server_module.LibraryHandler)
+                handler.path = path
+                handler.headers = {}
+                return handler._is_allowed_static_path()
+
+            with (
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "DOWNLOADS", base / "downloads"),
+            ):
+                self.assertTrue(allowed("/library-files/entry/model.safetensors"))
+                self.assertTrue(allowed("/library-files/entry/preview.png"))
+                self.assertFalse(allowed("/library-files/entry/private.txt"))
+                self.assertFalse(allowed("/library-files/entry/"))
+
 class StorageMigrationAndHealthTests(unittest.TestCase):
     def test_storage_change_pins_existing_entries_and_tracks_both_roots(self):
         with tempfile.TemporaryDirectory() as temporary:
