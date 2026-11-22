@@ -909,6 +909,22 @@ def move_characters(source_name, target_name, entry_ids, target_type=None):
         raise ValueError("Choose or enter a destination franchise.")
 
     library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    selected_ids = list(dict.fromkeys(str(value) for value in entry_ids))
+    selected = []
+    for entry_id in selected_ids:
+        match = next(
+            (
+                (franchise, entry)
+                for franchise in library.get("anime", [])
+                for entry in franchise.get("characters", [])
+                if str(entry.get("id") or entry.get("folder")) == entry_id
+            ),
+            None
+        )
+        if match is None:
+            raise ValueError("One or more selected characters are no longer in the library.")
+        selected.append(match)
+
     catalog = load_catalog(CATALOG_PATH, CATALOG_SEED_PATH)
     destination_catalog = find_franchise(catalog, target_name)
     if destination_catalog is None:
@@ -927,22 +943,6 @@ def move_characters(source_name, target_name, entry_ids, target_type=None):
         destination = {"name": target_name, "characters": []}
         library.setdefault("anime", []).append(destination)
 
-    selected_ids = list(dict.fromkeys(str(value) for value in entry_ids))
-    selected = []
-    for entry_id in selected_ids:
-        match = next(
-            (
-                (franchise, entry)
-                for franchise in library.get("anime", [])
-                for entry in franchise.get("characters", [])
-                if str(entry.get("id") or entry.get("folder")) == entry_id
-            ),
-            None
-        )
-        if match is None:
-            raise ValueError("One or more selected characters are no longer in the library.")
-        selected.append(match)
-
     if all(franchise is destination for franchise, _entry in selected):
         raise ValueError("All selected characters are already in the destination franchise.")
 
@@ -954,8 +954,10 @@ def move_characters(source_name, target_name, entry_ids, target_type=None):
         (franchise, entry) for franchise, entry in selected
         if franchise is not destination
     ]
-    if any(str(entry.get("id") or entry.get("folder")) in destination_ids
-           for _franchise, entry in moving):
+    if any(
+        str(entry.get("id") or entry.get("folder")) in destination_ids
+        for _franchise, entry in moving
+    ):
         raise ValueError("A selected character already exists in the destination.")
 
     source_names = []
