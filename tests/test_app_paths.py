@@ -11,7 +11,7 @@ from src import generate_library as library_generator
 
 class ResolveDataRootTests(unittest.TestCase):
     def test_defaults_to_project_root_for_source_development(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {"ANIME_LORA_DATA": ""}):
             with tempfile.TemporaryDirectory() as temporary:
                 self.assertEqual(resolve_data_root(temporary), Path(temporary).resolve())
 
