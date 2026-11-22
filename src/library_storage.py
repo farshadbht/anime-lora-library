@@ -200,8 +200,7 @@ def scan_import_folder(folder):
             and _recursive_checkpoint_files(current_path / name)
         ]
         if (
-            not files
-            and version_children
+            version_children
             and all(_is_version_directory(child.name) for child in version_children)
         ):
             grouped_files = _recursive_checkpoint_files(current_path)
