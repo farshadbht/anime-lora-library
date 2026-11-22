@@ -43,7 +43,7 @@ On first launch, the application creates its user-data folders automatically. Fo
 
     %LOCALAPPDATA%\Anime LoRA Library\
 
-Uninstalling the application does not delete this user-data directory. Reinstalling or upgrading copies files from a selected/previous installation only when the destination does not already contain them; existing destination files are not overwritten by the migration script.
+Uninstalling the application does not delete this user-data directory. Reinstalling or upgrading copies files from a selected/previous installation only when the destination does not already contain them; existing destination files are not overwritten by the migration script. The migration also updates library and settings paths that pointed inside the old installation folder, while leaving imported model folders outside that folder unchanged.
 
 ## Configure your Civitai API key
 
@@ -88,7 +88,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe .\src\desktop_app.py
 ~~~
 
-When running from source, the default user-data directory is the repository root, so the development config/, downloads/, and logs/ folders remain separate from packaged-user data. You can override this with the ANIME_LORA_DATA environment variable.
+When running from source, the default user-data directory is the repository root, so the development config/, downloads/, and logs/ folders remain separate from packaged-user data. The ANIME_LORA_DATA environment variable can override the data directory in either mode; use an absolute path.
 
 ## Project structure
 
