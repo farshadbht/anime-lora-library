@@ -488,6 +488,39 @@ class StorageMigrationAndHealthTests(unittest.TestCase):
             self.assertEqual(result["issues"][0]["issue"], "missing_checkpoint")
 
 
+class FranchiseLibrarySynchronizationTests(unittest.TestCase):
+    def test_franchise_rename_updates_library_section_without_changing_entries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            library_path = base / "library.json"
+            entry = {
+                "id": "entry-id",
+                "name": "Character",
+                "folder": "Character",
+                "storage_path": str(base / "Character")
+            }
+            library_path.write_text(json.dumps({
+                "anime": [{"name": "Old Franchise", "characters": [entry]}]
+            }), encoding="utf-8")
+            catalog_path = base / "catalog.json"
+            add_franchise(catalog_path, "Old Franchise", "Anime / Manga")
+
+            with (
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "CATALOG_PATH", catalog_path),
+                patch.object(library_server_module, "CATALOG_SEED_PATH", base / "seed.json"),
+                patch.object(library_server_module, "generate"),
+            ):
+                result = library_server_module.edit_franchise(
+                    "Old Franchise", "New Franchise", "Anime / Manga", ["Old Alias"]
+                )
+
+            saved = json.loads(library_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["anime"][0]["name"], "New Franchise")
+            self.assertEqual(saved["anime"][0]["characters"][0], entry)
+            self.assertEqual(result["franchise"]["aliases"], ["Old Alias", "Old Franchise"])
+
+
 class BulkFranchiseMoveTests(unittest.TestCase):
     def test_bulk_move_can_create_destination_and_keeps_storage_references(self):
         with tempfile.TemporaryDirectory() as temporary:
