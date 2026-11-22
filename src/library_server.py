@@ -73,7 +73,7 @@ def initialize_data():
         )
         current_settings.setdefault("download_directory", "downloads")
 
-    DOWNLOADS = configured_download_directory(PROJECT_ROOT, current_settings)
+    DOWNLOADS = configured_download_directory(DATA_ROOT, current_settings)
     managed_roots = current_settings.setdefault("managed_download_directories", [])
     if not isinstance(managed_roots, list):
         managed_roots = []
@@ -896,7 +896,7 @@ def update_storage_directory(path):
         raise ValueError("Enter a valid download directory.")
     settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
     settings["download_directory"] = str(path).strip().strip('"').strip("'").strip()
-    new_root = configured_download_directory(PROJECT_ROOT, settings)
+    new_root = configured_download_directory(DATA_ROOT, settings)
     managed_roots = settings.setdefault("managed_download_directories", [])
     if not isinstance(managed_roots, list):
         managed_roots = []
