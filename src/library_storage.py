@@ -5,6 +5,7 @@ This module never moves, renames, or writes into imported source folders.
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 CHECKPOINT_EXTENSIONS = {".safetensors", ".ckpt", ".pt", ".pth", ".bin"}
@@ -25,6 +26,24 @@ def sha256_file(path, chunk_size=1024 * 1024):
         for chunk in iter(lambda: handle.read(chunk_size), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _is_version_directory(name):
+    return bool(re.match(
+        r"^(?:v(?:ersion)?[\\s._-]*\\d+|version[\\s._-]*.+|epoch[\\s._-]*\\d+|checkpoint[\\s._-]*\\d+)$",
+        str(name or "").strip(),
+        re.IGNORECASE
+    ))
+
+
+def _recursive_checkpoint_files(directory):
+    return sorted(
+        (
+            path for path in Path(directory).rglob("*")
+            if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
+        ),
+        key=lambda item: str(item).casefold()
+    )
 
 
 def _checkpoint_files(directory):
@@ -106,9 +125,32 @@ def scan_import_folder(folder):
                 "candidates": candidates,
             }
 
+    # A selected model folder containing only version-named subfolders is
+    # grouped as one entry. Root-level loose files remain separate as requested.
+    root_direct_files = _checkpoint_files(root)
+    root_checkpoint_children = [
+        child for child in root.iterdir()
+        if child.is_dir() and _recursive_checkpoint_files(child)
+    ]
+    if (
+        not root_direct_files
+        and root_checkpoint_children
+        and all(_is_version_directory(child.name) for child in root_checkpoint_children)
+    ):
+        version_files = _recursive_checkpoint_files(root)
+        if version_files:
+            candidates.append(_candidate(root, root, version_files, "model_folder"))
+            return {
+                "root": str(root),
+                "candidate_count": 1,
+                "checkpoint_count": len(version_files),
+                "total_bytes": candidates[0]["total_bytes"],
+                "candidates": candidates,
+            }
+
     # Files placed directly in the selected folder are treated individually,
     # as requested. They are not silently combined into one model.
-    for file_path in _checkpoint_files(root):
+    for file_path in root_direct_files:
         candidates.append(_candidate(root, root, [file_path], "loose_file"))
 
     # A child folder containing one or more checkpoints becomes one entry.
@@ -149,6 +191,21 @@ def scan_import_folder(folder):
                 continue
 
         files = _checkpoint_files(current_path)
+        version_children = [
+            current_path / name for name in directories
+            if (current_path / name).is_dir()
+            and _recursive_checkpoint_files(current_path / name)
+        ]
+        if (
+            not files
+            and version_children
+            and all(_is_version_directory(child.name) for child in version_children)
+        ):
+            grouped_files = _recursive_checkpoint_files(current_path)
+            if grouped_files:
+                candidates.append(_candidate(root, current_path, grouped_files, "model_folder"))
+                directories[:] = []
+                continue
         if files:
             candidates.append(_candidate(root, current_path, files, "model_folder"))
 
