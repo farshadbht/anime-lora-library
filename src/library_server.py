@@ -72,6 +72,12 @@ def initialize_data():
         current_settings.setdefault("download_directory", "downloads")
 
     DOWNLOADS = configured_download_directory(PROJECT_ROOT, current_settings)
+    managed_roots = current_settings.setdefault("managed_download_directories", [])
+    if not isinstance(managed_roots, list):
+        managed_roots = []
+        current_settings["managed_download_directories"] = managed_roots
+    if str(DOWNLOADS) not in managed_roots:
+        managed_roots.append(str(DOWNLOADS))
     LIBRARY_PATH = canonical_library_file(PROJECT_ROOT)
     migrate_library_index(PROJECT_ROOT / "downloads" / "library.json", LIBRARY_PATH)
     SETTINGS_PATH.write_text(
@@ -575,16 +581,31 @@ def _find_library_entry(entry_id, library=None):
 
 
 def scan_external_models(folder):
-    """Scan a user-selected folder and annotate candidates with duplicate matches."""
+    """Scan a user-selected folder and return only fields needed for review."""
     scanned = scan_import_folder(folder)
     library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
     duplicates = find_import_duplicates(
         scanned["candidates"], library, DOWNLOADS
     )
+    candidates = []
     for candidate in scanned["candidates"]:
-        candidate["duplicates"] = duplicates.get(candidate["candidate_key"], [])
-        candidate["is_duplicate"] = bool(candidate["duplicates"])
-    return scanned
+        matches = duplicates.get(candidate["candidate_key"], [])
+        candidates.append({
+            "candidate_key": candidate["candidate_key"],
+            "name": candidate["name"],
+            "group_kind": candidate["group_kind"],
+            "file_count": candidate["file_count"],
+            "total_bytes": candidate["total_bytes"],
+            "duplicates": matches,
+            "is_duplicate": bool(matches)
+        })
+    return {
+        "root": scanned["root"],
+        "candidate_count": scanned["candidate_count"],
+        "checkpoint_count": scanned["checkpoint_count"],
+        "total_bytes": scanned["total_bytes"],
+        "candidates": candidates
+    }
 
 
 def import_external_models(folder, candidate_keys, anime_name, franchise_type=None):
@@ -729,6 +750,13 @@ def update_storage_directory(path):
     settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
     settings["download_directory"] = str(Path(path).expanduser())
     new_root = configured_download_directory(PROJECT_ROOT, settings)
+    managed_roots = settings.setdefault("managed_download_directories", [])
+    if not isinstance(managed_roots, list):
+        managed_roots = []
+        settings["managed_download_directories"] = managed_roots
+    for known_root in (str(DOWNLOADS.resolve()), str(new_root.resolve())):
+        if known_root not in managed_roots:
+            managed_roots.append(known_root)
 
     library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
     for franchise in library.get("anime", []):
@@ -985,30 +1013,37 @@ def move_character(source_anime, target_anime, folder_name):
 
 
 def validate_archive_folder(folder_name):
-    """Accept only a direct, valid character archive inside downloads."""
+    """Accept only a direct model archive inside a registered managed root."""
     if not isinstance(folder_name, str) or not folder_name.strip():
         raise ValueError("Select an archive.")
 
-    if folder_name in (".", "..") or "/" in folder_name or "\\" in folder_name:
-        raise ValueError("Invalid archive folder name.")
+    supplied = Path(folder_name).expanduser()
+    if supplied.is_absolute():
+        target = supplied.resolve(strict=False)
+    else:
+        if folder_name in (".", "..") or "/" in folder_name or "\\" in folder_name:
+            raise ValueError("Invalid archive folder name.")
+        target = (DOWNLOADS / folder_name).resolve(strict=False)
 
-    downloads_root = DOWNLOADS.resolve()
-    target = (downloads_root / folder_name).resolve()
+    settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    roots = [DOWNLOADS.resolve(strict=False)]
+    for value in settings.get("managed_download_directories", []):
+        try:
+            root = Path(value).expanduser().resolve(strict=False)
+            if root not in roots:
+                roots.append(root)
+        except (TypeError, OSError):
+            continue
 
-    if target.parent != downloads_root or target == downloads_root:
-        raise ValueError("The selected folder is outside the archive directory.")
-
+    if not any(target.parent == root for root in roots):
+        raise ValueError("The selected folder is outside registered managed download locations.")
     if not target.is_dir():
         raise ValueError("Archive folder does not exist.")
-
     if not (target / "Metadata.json").is_file():
         raise ValueError("This folder is not a recognized character archive.")
-
     if not (target / "ArchiveIndex.json").is_file():
         raise ValueError("Archive index is missing.")
-
     return target
-
 
 def open_archive_folder(folder_name="", entry_id=None):
     """Open a managed archive or an externally registered model folder."""
@@ -1020,7 +1055,20 @@ def open_archive_folder(folder_name="", entry_id=None):
         if not target.is_dir():
             target = target.parent
     else:
-        target = validate_archive_folder(folder_name)
+        matches = []
+        for entry in _library_entries():
+            try:
+                candidate = resolve_entry_storage_path(entry, DOWNLOADS)
+                if candidate.name.casefold() == str(folder_name).casefold():
+                    matches.append(candidate)
+            except (OSError, ValueError):
+                continue
+        if len(matches) == 1:
+            target = matches[0]
+        elif len(matches) > 1:
+            raise ValueError("More than one library folder has this name. Reopen it from the library page.")
+        else:
+            target = validate_archive_folder(folder_name)
 
     if not hasattr(os, "startfile"):
         raise RuntimeError("Opening model folders is supported on Windows.")
@@ -1051,6 +1099,10 @@ def restore_character(folder_name, anime_name):
     for category in library.get("anime", []):
         if any(
             item.get("folder") == folder_name
+            or (
+                item.get("storage_path")
+                and Path(item["storage_path"]).resolve(strict=False) == target
+            )
             for item in category.get("characters", [])
         ):
             raise ValueError("This character is already in the library.")
@@ -1062,9 +1114,22 @@ def restore_character(folder_name, anime_name):
     model_name = raw_name.split("/", 1)[0].strip()
     character_name = extract_character_name(model_name)
 
+    try:
+        stored_folder = target.relative_to(DOWNLOADS.resolve()).as_posix()
+    except ValueError:
+        stored_folder = str(target)
     anime_entry.setdefault("characters", []).append({
+        "id": str(uuid.uuid4()),
         "name": character_name,
-        "folder": folder_name
+        "folder": stored_folder,
+        "storage_type": "managed",
+        "storage_path": str(target),
+        "civitai_model_id": metadata.get("id"),
+        "checkpoint_files": [
+            path.relative_to(target).as_posix()
+            for path in sorted((target / "Versions").glob("*/Files/*"))
+            if path.is_file()
+        ]
     })
 
     LIBRARY_PATH.write_text(
@@ -1100,6 +1165,10 @@ def delete_character_forever(folder_name):
         category["characters"] = [
             item for item in category.get("characters", [])
             if item.get("folder") != folder_name
+            and (
+                not item.get("storage_path")
+                or Path(item["storage_path"]).resolve(strict=False) != target
+            )
         ]
 
     LIBRARY_PATH.write_text(
