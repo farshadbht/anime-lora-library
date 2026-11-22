@@ -1008,6 +1008,10 @@ def remove_character(anime_name, folder_name):
         encoding="utf-8"
     )
 
+    # Remove only the generated app-owned page cache; external source files stay untouched.
+    if character.get("storage_type") == "external" and character.get("id"):
+        shutil.rmtree(PAGE_CACHE_PATH / str(character["id"]), ignore_errors=True)
+
     generate()
 
     return {
