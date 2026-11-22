@@ -1,13 +1,33 @@
+import io
 import time
 import unittest
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from src.download_jobs import DownloadJobManager
-from src.downloader import download_file
+from src.downloader import download_file, download_version_assets
 
 
 class DownloadProgressCallbackTests(unittest.TestCase):
+    def test_unicode_version_name_does_not_fail_with_legacy_console_encoding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = io.BytesIO()
+            console = io.TextIOWrapper(output, encoding="cp1252", errors="strict")
+
+            with patch("src.downloader.sys.stdout", console):
+                result = download_version_assets(
+                    api=None,
+                    version={"id": 12345, "name": "ウィズ"},
+                    version_folder=Path(temporary),
+                    download_options={"model_files": False, "images": False}
+                )
+                console.flush()
+
+            rendered = output.getvalue().decode("cp1252")
+            self.assertIn(r"\u30a6", rendered)
+            self.assertEqual(result["errors"], [])
+
     def test_download_file_emits_byte_progress_and_completion(self):
         class FakeResponse:
             status_code = 200
