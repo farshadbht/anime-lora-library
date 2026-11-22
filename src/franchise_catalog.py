@@ -63,10 +63,20 @@ def load_catalog(catalog_path, seed_path=None, legacy_names=()):
         aliases = item.get("aliases", [])
         if not isinstance(aliases, list):
             aliases = []
-        aliases = list(dict.fromkeys(
-            _clean_name(alias) for alias in aliases
-            if isinstance(alias, str) and alias.strip() and _key(alias) != key
-        ))
+        clean_aliases = []
+        alias_keys = {key}
+        for alias in aliases:
+            if not isinstance(alias, str) or not alias.strip():
+                continue
+            try:
+                alias_name = _clean_name(alias)
+            except ValueError:
+                continue
+            alias_key = _key(alias_name)
+            if alias_key not in alias_keys:
+                clean_aliases.append(alias_name)
+                alias_keys.add(alias_key)
+        aliases = clean_aliases
         normalized.append({
             "name": name,
             "type": kind,
@@ -85,14 +95,29 @@ def load_catalog(catalog_path, seed_path=None, legacy_names=()):
                 continue
             key = _key(item.get("name"))
             if key and key not in seen:
+                seed_aliases = []
+                alias_keys = {key}
+                raw_aliases = item.get("aliases", [])
+                if isinstance(raw_aliases, list):
+                    for alias in raw_aliases:
+                        if not isinstance(alias, str) or not alias.strip():
+                            continue
+                        try:
+                            alias_name = _clean_name(alias)
+                        except ValueError:
+                            continue
+                        alias_key = _key(alias_name)
+                        if alias_key not in alias_keys:
+                            seed_aliases.append(alias_name)
+                            alias_keys.add(alias_key)
                 normalized.append({
                     "name": _clean_name(item.get("name")),
                     "type": item.get("type") if item.get("type") in FRANCHISE_TYPES else "Other",
-                    "aliases": item.get("aliases", []) if isinstance(item.get("aliases", []), list) else [],
+                    "aliases": seed_aliases,
                     "parent": item.get("parent") if isinstance(item.get("parent"), str) else None,
                     "custom": False,
                 })
-                seen.add(key)
+                seen.update(alias_keys)
 
     for legacy_name in legacy_names:
         try:
