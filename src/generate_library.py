@@ -683,7 +683,7 @@ function updateBulkSelection(){
 manageData.forEach(entry => { const option=document.createElement("option"); option.value=entry.anime; option.textContent=entry.anime+" · "+entry.type; inventoryFranchise.appendChild(option); });
 function renderInventory() {
     const q=inventorySearch.value.trim().toLowerCase(), f=inventoryFranchise.value;
-    const filtered=allCharacters.filter(x=>(!f||x.anime===f)&&(!q||[x.name,x.anime,x.folder].join(" ").toLowerCase().includes(q)));
+    const filtered=allCharacters.filter(x=>(!f||x.anime===f)&&(!q||[x.name,x.anime,x.folder,x.location].join(" ").toLowerCase().includes(q)));
     const pages=Math.max(1,Math.ceil(filtered.length/inventoryPageSize)); inventoryPage=Math.min(inventoryPage,pages-1);
     const shown=filtered.slice(inventoryPage*inventoryPageSize,(inventoryPage+1)*inventoryPageSize); inventoryGrid.innerHTML="";
     if(!shown.length){inventoryGrid.innerHTML='<div class="inventory-empty">No characters match your search.</div>';}
