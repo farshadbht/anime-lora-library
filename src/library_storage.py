@@ -95,7 +95,10 @@ def _candidate(root, model_folder, files, group_kind):
 
 def scan_import_folder(folder):
     """Discover model folders recursively; root-level loose files stay separate."""
-    root = Path(folder).expanduser().resolve(strict=True)
+    if not isinstance(folder, (str, os.PathLike)):
+        raise ValueError("Choose an existing folder to scan.")
+    folder_value = str(folder).strip().strip('"').strip("'").strip()
+    root = Path(folder_value).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError("Choose an existing folder to scan.")
 
