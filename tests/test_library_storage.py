@@ -11,6 +11,7 @@ from src.library_storage import (
     scan_import_folder,
     find_civitai_asset_duplicates,
     sha256_file,
+    migrate_library_index,
 )
 from src.franchise_catalog import (
     add_franchise,
@@ -185,6 +186,23 @@ class ExternalImportDiscoveryTests(unittest.TestCase):
                 project, {"download_directory": str(absolute_target)}
             )
             self.assertEqual(absolute, absolute_target.resolve())
+
+    def test_legacy_library_index_migrates_once_without_overwriting_new_index(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            old_path = root / "downloads" / "library.json"
+            new_path = root / "config" / "library.json"
+            old_path.parent.mkdir(parents=True)
+            old_payload = {"anime": [{"name": "Legacy", "characters": []}]}
+            old_path.write_text(json.dumps(old_payload), encoding="utf-8")
+
+            self.assertTrue(migrate_library_index(old_path, new_path))
+            self.assertEqual(json.loads(new_path.read_text(encoding="utf-8")), old_payload)
+
+            new_payload = {"anime": [{"name": "Newer", "characters": []}]}
+            new_path.write_text(json.dumps(new_payload), encoding="utf-8")
+            self.assertFalse(migrate_library_index(old_path, new_path))
+            self.assertEqual(json.loads(new_path.read_text(encoding="utf-8")), new_payload)
 
     def test_entry_storage_path_supports_external_paths_and_legacy_relative_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
