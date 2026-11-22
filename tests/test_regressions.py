@@ -603,7 +603,10 @@ class OfflinePageRefreshTests(unittest.TestCase):
                     refreshed = library_server_module.refresh_offline_pages()
 
             self.assertEqual(refreshed, 1)
-            generate_page.assert_called_once_with(old_page_folder, entry_id=None)
+            generate_page.assert_called_once()
+            called_folder = Path(generate_page.call_args.args[0]).resolve()
+            self.assertEqual(called_folder, old_page_folder.resolve())
+            self.assertIsNone(generate_page.call_args.kwargs.get("entry_id"))
             self.assertIn(
                 "open-folder-button",
                 (old_page_folder / "index.html").read_text(encoding="utf-8")
