@@ -709,7 +709,6 @@ bulkMoveButton.addEventListener("click",async()=>{
  const target_franchise=document.getElementById("bulk-target-franchise").value.trim();
  const target_type=document.getElementById("bulk-target-type").value;
  if(!target_franchise||!selectedCharacterIds.size)return;
- if(target_franchise.toLowerCase()===inventoryFranchise.value.toLowerCase()){}
  if(!window.confirm("Move "+selectedCharacterIds.size+" selected character(s) to "+target_franchise+"?\\n\\nDownloaded files will remain untouched."))return;
  bulkMoveButton.disabled=true;const status=document.getElementById("move-status");status.textContent="Moving selected characters...";
  try{const response=await fetch("/move-characters",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({target_franchise,entry_ids:Array.from(selectedCharacterIds),target_type})});
