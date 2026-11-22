@@ -144,8 +144,7 @@ def scan_import_folder(folder):
         if child.is_dir() and _recursive_checkpoint_files(child)
     ]
     if (
-        not root_direct_files
-        and root_checkpoint_children
+        root_checkpoint_children
         and all(_is_version_directory(child.name) for child in root_checkpoint_children)
     ):
         version_files = _recursive_checkpoint_files(root)
@@ -275,7 +274,7 @@ def _entry_model_id(entry, managed_root):
 
 
 def find_import_duplicates(candidates, library, managed_root):
-    """Find path, Civitai ID, and content duplicates without hashing every file."""
+    """Find duplicates against the library and earlier candidates in this batch."""
     existing_paths = {}
     existing_by_size = {}
     existing_model_ids = {}
@@ -307,6 +306,10 @@ def find_import_duplicates(candidates, library, managed_root):
         return hash_cache[key]
 
     duplicate_map = {}
+    batch_paths = {}
+    batch_by_size = {}
+    batch_model_ids = {}
+
     for candidate in candidates:
         matches = []
         for file_path in candidate["file_paths"]:
@@ -315,33 +318,88 @@ def find_import_duplicates(candidates, library, managed_root):
             if key in existing_paths:
                 matches.append({"kind": "same_path", "entry": existing_paths[key]})
                 continue
+            if key in batch_paths:
+                matches.append({
+                    "kind": "same_import_batch",
+                    "entry": batch_paths[key]["candidate_key"],
+                    "name": batch_paths[key]["name"]
+                })
+                continue
             try:
                 size = path.stat().st_size
             except OSError:
                 continue
+
+            found = False
             for existing_path, entry_id in existing_by_size.get(size, []):
                 try:
                     if cached_hash(path) == cached_hash(existing_path):
                         matches.append({"kind": "same_content", "entry": entry_id})
+                        found = True
                         break
                 except OSError:
                     continue
 
+            if not found:
+                for prior_path, prior_candidate in batch_by_size.get(size, []):
+                    try:
+                        if cached_hash(path) == cached_hash(prior_path):
+                            matches.append({
+                                "kind": "same_import_batch",
+                                "entry": prior_candidate["candidate_key"],
+                                "name": prior_candidate["name"]
+                            })
+                            found = True
+                            break
+                    except OSError:
+                        continue
+
         metadata_path = Path(candidate["storage_path"]) / "Metadata.json"
+        model_id = None
         if metadata_path.is_file():
             try:
                 metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
                 model_id = metadata.get("id") if isinstance(metadata, dict) else None
-                if model_id is not None and str(model_id) in existing_model_ids:
-                    matches.append({
-                        "kind": "same_civitai_model",
-                        "entry": existing_model_ids[str(model_id)][0]
-                    })
             except (OSError, json.JSONDecodeError):
                 pass
+        model_id = str(model_id) if model_id is not None else None
 
-        if matches:
-            duplicate_map[candidate["candidate_key"]] = matches
+        if model_id and model_id in existing_model_ids:
+            matches.append({
+                "kind": "same_civitai_model",
+                "entry": existing_model_ids[model_id][0]
+            })
+        elif model_id and model_id in batch_model_ids:
+            prior = batch_model_ids[model_id]
+            matches.append({
+                "kind": "same_import_batch",
+                "entry": prior["candidate_key"],
+                "name": prior["name"]
+            })
+
+        # De-duplicate repeated matches from multi-checkpoint candidates.
+        unique_matches = []
+        seen_matches = set()
+        for match in matches:
+            marker = (match.get("kind"), str(match.get("entry")))
+            if marker not in seen_matches:
+                unique_matches.append(match)
+                seen_matches.add(marker)
+        if unique_matches:
+            duplicate_map[candidate["candidate_key"]] = unique_matches
+
+        for file_path in candidate["file_paths"]:
+            path = Path(file_path)
+            try:
+                resolved = path.resolve(strict=True)
+                batch_paths[canonical_path(resolved)] = candidate
+                batch_by_size.setdefault(resolved.stat().st_size, []).append(
+                    (resolved, candidate)
+                )
+            except OSError:
+                continue
+        if model_id:
+            batch_model_ids.setdefault(model_id, candidate)
 
     return duplicate_map
 

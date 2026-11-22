@@ -749,65 +749,93 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
 
 
 def library_health_check():
-    """Report missing folders and checkpoint files without changing the library."""
+    """Report missing folders, pages, metadata, and checkpoint references."""
     library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
     issues = []
     checked = 0
+
+    def add_issue(entry, franchise, issue, path=None, details=None):
+        item = {
+            "entry_id": entry.get("id") or entry.get("folder"),
+            "name": entry.get("name"),
+            "franchise": franchise.get("name"),
+            "issue": issue
+        }
+        if path is not None:
+            item["path"] = str(path)
+        if details:
+            item["details"] = str(details)
+        issues.append(item)
+
     for franchise in library.get("anime", []):
         for entry in franchise.get("characters", []):
             checked += 1
             try:
                 root = resolve_entry_storage_path(entry, DOWNLOADS)
                 if not root.is_dir():
-                    issues.append({
-                        "entry_id": entry.get("id") or entry.get("folder"),
-                        "name": entry.get("name"),
-                        "franchise": franchise.get("name"),
-                        "issue": "missing_folder" if not root.exists() else "invalid_location",
-                        "path": str(root)
-                    })
+                    add_issue(
+                        entry, franchise,
+                        "missing_folder" if not root.exists() else "invalid_location",
+                        root
+                    )
                     continue
-                if entry.get("storage_type") != "external":
-                    for required_file, issue_name in (
+
+                external = entry.get("storage_type") == "external"
+                if external:
+                    entry_id = entry.get("id")
+                    page_path = PAGE_CACHE_PATH / str(entry_id) / "index.html"
+                    if not entry_id or not page_path.is_file():
+                        add_issue(entry, franchise, "missing_offline_page", page_path)
+                else:
+                    for filename, issue_name in (
                         ("Metadata.json", "missing_metadata"),
                         ("ArchiveIndex.json", "missing_archive_index"),
                         ("index.html", "missing_offline_page")
                     ):
-                        if not (root / required_file).is_file():
-                            issues.append({
-                                "entry_id": entry.get("id") or entry.get("folder"),
-                                "name": entry.get("name"),
-                                "franchise": franchise.get("name"),
-                                "issue": issue_name,
-                                "path": str(root / required_file)
-                            })
+                        required_path = root / filename
+                        if not required_path.is_file():
+                            add_issue(entry, franchise, issue_name, required_path)
+                            continue
+                        if filename in ("Metadata.json", "ArchiveIndex.json"):
+                            try:
+                                payload = json.loads(required_path.read_text(encoding="utf-8"))
+                                if not isinstance(payload, dict):
+                                    raise ValueError("Expected a JSON object.")
+                            except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
+                                add_issue(
+                                    entry, franchise,
+                                    "invalid_metadata" if filename == "Metadata.json" else "invalid_archive_index",
+                                    required_path, error
+                                )
+
                 checkpoints = checkpoint_paths_for_entry(entry, DOWNLOADS)
-                if entry.get("storage_type") == "external" and not checkpoints:
-                    issues.append({
-                        "entry_id": entry.get("id") or entry.get("folder"),
-                        "name": entry.get("name"),
-                        "franchise": franchise.get("name"),
-                        "issue": "missing_checkpoint_reference",
-                        "path": str(root)
-                    })
+                if not checkpoints:
+                    add_issue(entry, franchise, "missing_checkpoint_reference", root)
+                    continue
+
+                resolved_root = root.resolve(strict=False)
                 for checkpoint in checkpoints:
-                    if not checkpoint.is_file():
-                        issues.append({
-                            "entry_id": entry.get("id") or entry.get("folder"),
-                            "name": entry.get("name"),
-                            "franchise": franchise.get("name"),
-                            "issue": "missing_checkpoint",
-                            "path": str(checkpoint)
-                        })
+                    resolved_checkpoint = checkpoint.resolve(strict=False)
+                    try:
+                        resolved_checkpoint.relative_to(resolved_root)
+                    except ValueError:
+                        add_issue(
+                            entry, franchise, "invalid_checkpoint_reference",
+                            resolved_checkpoint, "Checkpoint reference escapes the model folder."
+                        )
+                        continue
+                    if not resolved_checkpoint.is_file():
+                        add_issue(entry, franchise, "missing_checkpoint", resolved_checkpoint)
+
             except (OSError, ValueError) as error:
-                issues.append({
-                    "entry_id": entry.get("id") or entry.get("folder"),
-                    "name": entry.get("name"),
-                    "franchise": franchise.get("name"),
-                    "issue": "invalid_location",
-                    "details": str(error)
-                })
-    return {"success": True, "checked_entries": checked, "issue_count": len(issues), "issues": issues}
+                add_issue(entry, franchise, "invalid_location", details=error)
+
+    return {
+        "success": True,
+        "checked_entries": checked,
+        "issue_count": len(issues),
+        "issues": issues
+    }
 
 
 def update_storage_directory(path):

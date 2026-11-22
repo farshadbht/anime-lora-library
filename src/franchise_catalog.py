@@ -85,7 +85,6 @@ def load_catalog(catalog_path, seed_path=None, legacy_names=()):
             "custom": bool(item.get("custom", False)),
         })
         seen.add(key)
-        seen.update(_key(alias) for alias in aliases)
 
     if seed_path and Path(seed_path).is_file():
         seed = json.loads(Path(seed_path).read_text(encoding="utf-8"))
@@ -117,7 +116,7 @@ def load_catalog(catalog_path, seed_path=None, legacy_names=()):
                     "parent": item.get("parent") if isinstance(item.get("parent"), str) else None,
                     "custom": False,
                 })
-                seen.update(alias_keys)
+                seen.add(key)
 
     for legacy_name in legacy_names:
         try:
@@ -134,6 +133,21 @@ def load_catalog(catalog_path, seed_path=None, legacy_names=()):
                 "custom": True,
             })
             seen.add(key)
+
+    # Canonical franchise names take precedence over aliases, regardless of
+    # input order. Also keep each alias unique across the entire catalog.
+    canonical_keys = {_key(item["name"]) for item in normalized}
+    claimed_aliases = set()
+    for item in normalized:
+        own_key = _key(item["name"])
+        clean_aliases = []
+        for alias in item.get("aliases", []):
+            alias_key = _key(alias)
+            if alias_key == own_key or alias_key in canonical_keys or alias_key in claimed_aliases:
+                continue
+            clean_aliases.append(alias)
+            claimed_aliases.add(alias_key)
+        item["aliases"] = clean_aliases
 
     normalized.sort(key=lambda item: item["name"].casefold())
     result = {"version": 1, "entries": normalized}

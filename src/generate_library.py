@@ -61,44 +61,47 @@ def local_url(path):
 
 
 def get_model_info(folder, character=None):
-    metadata_path = folder / "Metadata.json"
-
-    if not metadata_path.exists():
-        embedded = (character or {}).get("metadata")
-        if not isinstance(embedded, dict):
-            embedded = {}
-        checkpoints = embedded.get("baseModels", [])
-        if not isinstance(checkpoints, list):
-            checkpoints = []
-        if not checkpoints and character:
-            checkpoints = [
-                Path(value).name for value in character.get("checkpoint_files", [])
-                if isinstance(value, str)
-            ]
-        creator = embedded.get("creator") or {}
-        artist = creator.get("username", "Unknown") if isinstance(creator, dict) else str(creator)
-        return checkpoints, artist, embedded
-
-    try:
-        data = json.loads(metadata_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        data = (character or {}).get("metadata")
-        if not isinstance(data, dict):
-            data = {}
-
-    checkpoints = data.get("baseModels", [])
-    if not isinstance(checkpoints, list):
-        checkpoints = []
-
-    if not checkpoints and character:
-        checkpoints = [
-            Path(value).name for value in character.get("checkpoint_files", [])
-            if isinstance(value, str)
+    """Read model metadata defensively; imported folders may contain malformed JSON."""
+    def clean_labels(values):
+        if not isinstance(values, list):
+            return []
+        return [
+            str(value).strip()
+            for value in values
+            if isinstance(value, (str, int, float)) and str(value).strip()
         ]
+
+    def creator_name(data):
+        creator = data.get("creator") if isinstance(data, dict) else None
+        if isinstance(creator, dict):
+            return str(creator.get("username") or "Unknown")
+        return str(creator) if creator else "Unknown"
+
+    metadata_path = folder / "Metadata.json"
+    if metadata_path.is_file():
+        try:
+            data = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = (character or {}).get("metadata")
+    else:
+        data = (character or {}).get("metadata")
+
+    if not isinstance(data, dict):
+        data = {}
+
+    checkpoints = clean_labels(data.get("baseModels"))
+    if not checkpoints and character:
+        checkpoint_files = character.get("checkpoint_files", [])
+        if isinstance(checkpoint_files, list):
+            checkpoints = [
+                Path(value).name
+                for value in checkpoint_files
+                if isinstance(value, str) and value.strip()
+            ]
 
     if not checkpoints:
         versions_folder = folder / "Versions"
-        if versions_folder.exists():
+        if versions_folder.is_dir():
             for version_file in versions_folder.glob("*/VersionMetadata.json"):
                 try:
                     version_data = json.loads(
@@ -106,14 +109,15 @@ def get_model_info(folder, character=None):
                     )
                 except (OSError, json.JSONDecodeError):
                     continue
+                if not isinstance(version_data, dict):
+                    continue
                 base = version_data.get("baseModel")
-                if base and base not in checkpoints:
-                    checkpoints.append(base)
+                if isinstance(base, (str, int, float)) and str(base).strip():
+                    label = str(base).strip()
+                    if label not in checkpoints:
+                        checkpoints.append(label)
 
-    creator = data.get("creator") or {}
-    artist = creator.get("username", "Unknown") if isinstance(creator, dict) else str(creator)
-
-    return checkpoints, artist, data
+    return checkpoints, creator_name(data), data
 
 
 def generate():

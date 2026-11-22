@@ -512,15 +512,21 @@ class StorageMigrationAndHealthTests(unittest.TestCase):
                     "characters": [{
                         "id": "entry",
                         "name": "External Model",
+                        "storage_type": "external",
                         "storage_path": str(model_folder),
                         "checkpoint_files": ["missing.safetensors"]
                     }]
                 }]
             }), encoding="utf-8")
 
+            pages = base / "pages" / "entry"
+            pages.mkdir(parents=True)
+            (pages / "index.html").write_text("<html></html>", encoding="utf-8")
+
             with (
                 patch.object(library_server_module, "LIBRARY_PATH", library_path),
                 patch.object(library_server_module, "DOWNLOADS", base / "downloads"),
+                patch.object(library_server_module, "PAGE_CACHE_PATH", base / "pages"),
             ):
                 result = library_server_module.library_health_check()
 
@@ -601,6 +607,110 @@ class BulkFranchiseMoveTests(unittest.TestCase):
                 [item["storage_path"] for item in destination["characters"]],
                 [str(base / "folder-one"), str(base / "folder-two")]
             )
+
+
+class BatchOneCorrectionTests(unittest.TestCase):
+    def test_selected_model_folder_groups_direct_and_version_checkpoints(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "Model Folder"
+            (root / "v1").mkdir(parents=True)
+            (root / "direct.safetensors").write_bytes(b"direct")
+            (root / "v1" / "version.safetensors").write_bytes(b"version")
+
+            result = scan_import_folder(root)
+
+            self.assertEqual(result["candidate_count"], 1)
+            self.assertEqual(result["candidates"][0]["group_kind"], "model_folder")
+            self.assertEqual(result["candidates"][0]["file_count"], 2)
+
+    def test_duplicate_candidates_in_same_import_batch_are_detected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = root / "First"
+            second = root / "Second"
+            first.mkdir()
+            second.mkdir()
+            (first / "model.safetensors").write_bytes(b"identical weights")
+            (second / "model.safetensors").write_bytes(b"identical weights")
+            candidates = scan_import_folder(root)["candidates"]
+
+            duplicates = find_import_duplicates(candidates, {"anime": []}, root / "downloads")
+
+            self.assertEqual(len(candidates), 2)
+            self.assertIn(candidates[1]["candidate_key"], duplicates)
+            self.assertEqual(duplicates[candidates[1]["candidate_key"]][0]["kind"], "same_import_batch")
+
+    def test_catalog_keeps_canonical_name_when_earlier_alias_conflicts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            catalog = Path(temporary) / "catalog.json"
+            catalog.write_text(json.dumps({
+                "entries": [
+                    {"name": "Alpha", "type": "Anime / Manga", "aliases": ["Beta"]},
+                    {"name": "Beta", "type": "Video Game", "aliases": []}
+                ]
+            }), encoding="utf-8")
+
+            entries = load_catalog(catalog)
+
+            self.assertEqual({entry["name"] for entry in entries}, {"Alpha", "Beta"})
+            alpha = next(entry for entry in entries if entry["name"] == "Alpha")
+            self.assertEqual(alpha["aliases"], [])
+
+    def test_health_check_reports_missing_external_page_and_empty_managed_checkpoints(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            external = base / "external"
+            managed = base / "managed"
+            external.mkdir()
+            managed.mkdir()
+            (managed / "Metadata.json").write_text("{}", encoding="utf-8")
+            (managed / "ArchiveIndex.json").write_text("{}", encoding="utf-8")
+            (managed / "index.html").write_text("<html></html>", encoding="utf-8")
+            library_path = base / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{
+                    "name": "Example",
+                    "characters": [
+                        {
+                            "id": "external-entry",
+                            "name": "External",
+                            "storage_type": "external",
+                            "storage_path": str(external),
+                            "checkpoint_files": ["missing.safetensors"]
+                        },
+                        {
+                            "id": "managed-entry",
+                            "name": "Managed",
+                            "storage_type": "managed",
+                            "storage_path": str(managed),
+                            "checkpoint_files": []
+                        }
+                    ]
+                }]
+            }), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "DOWNLOADS", base / "downloads"),
+                patch.object(library_server_module, "PAGE_CACHE_PATH", base / "pages"),
+            ):
+                result = library_server_module.library_health_check()
+
+            issue_types = {item["issue"] for item in result["issues"]}
+            self.assertIn("missing_offline_page", issue_types)
+            self.assertIn("missing_checkpoint", issue_types)
+            self.assertIn("missing_checkpoint_reference", issue_types)
+
+    def test_model_info_handles_valid_json_with_wrong_root_type(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "Metadata.json").write_text("[]", encoding="utf-8")
+            checkpoints, artist, metadata = library_generator.get_model_info(folder)
+
+            self.assertEqual(checkpoints, [])
+            self.assertEqual(artist, "Unknown")
+            self.assertEqual(metadata, {})
+
 
 
 if __name__ == "__main__":
