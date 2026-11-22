@@ -794,7 +794,7 @@ def update_storage_directory(path):
     if not isinstance(path, str) or not path.strip():
         raise ValueError("Enter a valid download directory.")
     settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-    settings["download_directory"] = str(Path(path).expanduser())
+    settings["download_directory"] = str(path).strip().strip('"').strip("'").strip()
     new_root = configured_download_directory(PROJECT_ROOT, settings)
     managed_roots = settings.setdefault("managed_download_directories", [])
     if not isinstance(managed_roots, list):
