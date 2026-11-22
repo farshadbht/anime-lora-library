@@ -472,11 +472,12 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .move-panel h2 { color: #8ed4c9; }
 .move-actions {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr auto;
+    grid-template-columns: repeat(5,minmax(0,1fr)) auto;
     gap: 10px;
 }
 .move-button { background: #347e75; }
 .move-button:hover:not(:disabled) { background: #41988d; }
+.move-actions input,.move-actions select{min-width:0;padding:10px;background:#17171d;border:1px solid #494956;border-radius:6px;color:white;font-size:12px}
 
 .archive-actions {
     display: grid;
@@ -593,7 +594,7 @@ footer {
             <div class="status" id="remove-status">Your downloaded archives are preserved when you remove a character here.</div>
           </section>
           <section class="panel move-panel"><h2>Move Character</h2><p class="panel-description">Move a character between franchises without changing downloaded files.</p>
-            <div class="move-actions"><select id="move-source-anime"><option value="">From franchise...</option></select><select id="move-character" disabled><option value="">Select character...</option></select><select id="move-target-anime" disabled><option value="">To franchise...</option></select><button class="move-button" type="button" id="move-button" disabled>Move Character</button></div>
+            <div class="move-actions"><select id="move-source-anime"><option value="">From franchise...</option></select><select id="move-character" disabled><option value="">Select character...</option></select><select id="move-target-anime" disabled><option value="">Existing destination...</option></select><input id="move-new-franchise" type="text" placeholder="Or new destination..."><select id="move-new-franchise-type"><option value="">Type if new...</option>__FRANCHISE_TYPE_OPTIONS__</select><button class="move-button" type="button" id="move-button" disabled>Move Character</button></div>
             <div class="status" id="move-status">Archive, LoRA files, images, and metadata remain untouched.</div>
           </section>
         </section>
@@ -859,6 +860,8 @@ document.getElementById("remove-character-form").addEventListener("submit", asyn
 const moveSourceSelect = document.getElementById("move-source-anime");
 const moveCharacterSelect = document.getElementById("move-character");
 const moveTargetSelect = document.getElementById("move-target-anime");
+const moveNewFranchiseInput = document.getElementById("move-new-franchise");
+const moveNewFranchiseType = document.getElementById("move-new-franchise-type");
 const moveButton = document.getElementById("move-button");
 const moveStatus = document.getElementById("move-status");
 
@@ -879,7 +882,7 @@ function updateMoveChoices() {
     if (sourceEntry) {
         sourceEntry.characters.forEach(character => {
             const option = document.createElement("option");
-            option.value = character.folder;
+            option.value = character.id;
             option.textContent = character.name;
             moveCharacterSelect.appendChild(option);
         });
@@ -894,6 +897,9 @@ function updateMoveChoices() {
 
     moveCharacterSelect.disabled = !sourceEntry || sourceEntry.characters.length === 0;
     moveTargetSelect.disabled = !sourceEntry || manageData.length < 2;
+    moveNewFranchiseInput.disabled = !sourceEntry;
+    moveNewFranchiseInput.value = "";
+    moveNewFranchiseType.value = "";
     moveButton.disabled = true;
 }
 
@@ -901,27 +907,33 @@ function updateMoveButton() {
     moveButton.disabled = !(
         moveSourceSelect.value &&
         moveCharacterSelect.value &&
-        moveTargetSelect.value &&
-        moveSourceSelect.value !== moveTargetSelect.value
+        (moveTargetSelect.value || moveNewFranchiseInput.value.trim()) &&
+        (!moveTargetSelect.value || moveSourceSelect.value !== moveTargetSelect.value)
     );
 }
 
 moveSourceSelect.addEventListener("change", updateMoveChoices);
 moveCharacterSelect.addEventListener("change", updateMoveButton);
-moveTargetSelect.addEventListener("change", updateMoveButton);
+moveTargetSelect.addEventListener("change",()=>{if(moveTargetSelect.value)moveNewFranchiseInput.value="";updateMoveButton();});
+moveNewFranchiseInput.addEventListener("input",()=>{if(moveNewFranchiseInput.value.trim())moveTargetSelect.value="";updateMoveButton();});
 
 moveButton.addEventListener("click", async () => {
-    const sourceAnime = moveSourceSelect.value;
-    const targetAnime = moveTargetSelect.value;
-    const folder = moveCharacterSelect.value;
+    const targetAnime = moveNewFranchiseInput.value.trim() || moveTargetSelect.value;
+    const targetType = moveNewFranchiseInput.value.trim() ? moveNewFranchiseType.value : "";
+    const entryId = moveCharacterSelect.value;
     const character = moveCharacterSelect.options[
         moveCharacterSelect.selectedIndex
     ].textContent;
 
-    if (!sourceAnime || !targetAnime || !folder || sourceAnime === targetAnime) return;
+    if (!moveSourceSelect.value || !entryId || !targetAnime) return;
+    if (targetAnime.toLowerCase() === moveSourceSelect.value.toLowerCase()) return;
+    if (moveNewFranchiseInput.value.trim() && !targetType) {
+        moveStatus.textContent = "Choose a franchise type for the new destination.";
+        return;
+    }
 
     if (!window.confirm(
-        'Move "' + character + '" from "' + sourceAnime +
+        'Move "' + character + '" from "' + moveSourceSelect.value +
         '" to "' + targetAnime + '"?\\n\\n' +
         'The downloaded archive and all files will remain untouched.'
     )) return;
@@ -931,27 +943,20 @@ moveButton.addEventListener("click", async () => {
     moveStatus.textContent = "Updating franchise categories...";
 
     try {
-        const response = await fetch("/move-character", {
+        const response = await fetch("/move-characters", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                source_anime: sourceAnime,
-                target_anime: targetAnime,
-                folder: folder
+                target_franchise: targetAnime,
+                target_type: targetType,
+                entry_ids: [entryId]
             })
         });
-
         const result = await response.json();
-        if (!response.ok || !result.success) {
-            throw new Error(result.error || "Move failed.");
-        }
-
-        moveStatus.textContent =
-            result.character + " was moved from " +
-            result.source_anime + " to " + result.target_anime +
-            ". Archive preserved. Refreshing...";
-
-        setTimeout(() => window.location.reload(), 1200);
+        if (!response.ok || !result.success) throw new Error(result.error || "Move failed.");
+        moveStatus.textContent = result.moved.length + " character moved to " +
+            result.target_franchise + ". Archive preserved. Refreshing...";
+        setTimeout(() => window.location.reload(), 1000);
     } catch (error) {
         moveStatus.textContent = "ERROR: " + error.message;
         moveButton.textContent = "Move Character";
