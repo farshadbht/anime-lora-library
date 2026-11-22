@@ -856,6 +856,11 @@ def update_storage_directory(path):
 
 
 def create_franchise(name, franchise_type):
+    existing = find_franchise(
+        load_catalog(CATALOG_PATH, CATALOG_SEED_PATH), name
+    )
+    if existing is not None:
+        raise ValueError("That franchise or alias already exists. Use Edit to modify it.")
     entry = add_franchise(
         CATALOG_PATH, name, franchise_type, CATALOG_SEED_PATH
     )
