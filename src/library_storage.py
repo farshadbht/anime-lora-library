@@ -125,6 +125,29 @@ def scan_import_folder(folder):
         )
         if current_path == root:
             continue
+
+        # Recognize nested Civitai archives as one model across all versions.
+        if (current_path / "Metadata.json").is_file() and (current_path / "ArchiveIndex.json").is_file():
+            archive_files = sorted(
+                path for path in current_path.rglob("*")
+                if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
+            )
+            if archive_files:
+                archive_candidate = _candidate(
+                    root, current_path, archive_files, "civitai_archive"
+                )
+                try:
+                    metadata = json.loads(
+                        (current_path / "Metadata.json").read_text(encoding="utf-8")
+                    )
+                    if isinstance(metadata, dict) and metadata.get("name"):
+                        archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
+                except (OSError, json.JSONDecodeError):
+                    pass
+                candidates.append(archive_candidate)
+                directories[:] = []
+                continue
+
         files = _checkpoint_files(current_path)
         if files:
             candidates.append(_candidate(root, current_path, files, "model_folder"))
