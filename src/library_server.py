@@ -884,7 +884,7 @@ def edit_franchise(current_name, new_name, franchise_type, aliases):
         aliases, CATALOG_SEED_PATH
     )
     previous_name = result["previous_name"]
-    if previous_name.casefold() != result["entry"]["name"].casefold():
+    if previous_name != result["entry"]["name"]:
         library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
         for franchise in library.get("anime", []):
             if franchise["name"].casefold() == previous_name.casefold():
