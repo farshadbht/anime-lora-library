@@ -762,7 +762,8 @@ storageButton.addEventListener("click",async()=>{
  storageButton.disabled=true;storageStatus.textContent="Saving location...";
  try{const response=await fetch("/storage-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({download_directory})});
  const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not save location.");
- storageInput.value=result.download_directory;storageStatus.textContent="Saved. New downloads will use this location. Existing files remain where they are.";
+ storageInput.value=result.download_directory;storageStatus.textContent="Saved. New downloads will use this location. Existing files remain where they are. Refreshing...";
+ setTimeout(()=>window.location.reload(),1000);
  }catch(error){storageStatus.textContent="ERROR: "+error.message;}finally{storageButton.disabled=false;}
 });
 
