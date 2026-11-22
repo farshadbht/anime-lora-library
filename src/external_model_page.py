@@ -20,7 +20,10 @@ def generate_external_model_page(entry, page_path):
     metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
     model_name = str(entry.get("name") or metadata.get("name") or root.name)
     creator = metadata.get("creator") or {}
-    creator_name = creator.get("username", "Unknown")
+    creator_name = (
+        creator.get("username", "Unknown")
+        if isinstance(creator, dict) else str(creator)
+    )
     checkpoint_files = entry.get("checkpoint_files") or []
 
     checkpoint_cards = []
