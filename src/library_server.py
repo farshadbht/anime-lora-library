@@ -30,7 +30,7 @@ from franchise_catalog import (
 from download_jobs import DownloadJobManager
 from library_storage import (
     configured_download_directory, canonical_library_file,
-    migrate_library_index, resolve_entry_storage_path,
+    migrate_library_index, resolve_entry_storage_path, canonical_path,
     scan_import_folder, find_import_duplicates, checkpoint_paths_for_entry,
     find_civitai_asset_duplicates
 )
@@ -1274,19 +1274,25 @@ class LibraryHandler(SimpleHTTPRequestHandler):
         return super().translate_path(path)
 
     def _is_allowed_static_path(self):
-        """Allow generated pages and files only inside registered roots."""
+        """Serve app pages and only registered files from external model folders."""
         request_path = unquote(urlparse(self.path).path)
+        origin = self.headers.get("Origin")
+        if origin and origin != "http://127.0.0.1:8765":
+            return False
+
         try:
             requested_file = Path(self.translate_path(self.path)).resolve(strict=False)
             if request_path == "/downloads" or request_path.startswith("/downloads/"):
                 requested_file.relative_to(DOWNLOADS.resolve())
                 return True
+
             if request_path.startswith("/library-pages/"):
                 requested_file.relative_to(PAGE_CACHE_PATH.resolve())
-                return True
-            if request_path.startswith(("/library-files/", "/_library/")):
+                return requested_file.is_file()
+
+            if request_path.startswith("/_library/"):
                 parts = request_path.split("/")
-                if len(parts) < 3:
+                if len(parts) < 4 or not requested_file.is_file():
                     return False
                 entry = _find_library_entry(parts[2])
                 if entry is None:
@@ -1295,6 +1301,25 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     resolve_entry_storage_path(entry, DOWNLOADS).resolve()
                 )
                 return True
+
+            if request_path.startswith("/library-files/"):
+                parts = request_path.split("/")
+                if len(parts) < 4 or not requested_file.is_file():
+                    return False
+                entry = _find_library_entry(parts[2])
+                if entry is None:
+                    return False
+                root = resolve_entry_storage_path(entry, DOWNLOADS).resolve()
+                requested_file.relative_to(root)
+                checkpoint_files = {
+                    canonical_path(path)
+                    for path in checkpoint_paths_for_entry(entry, DOWNLOADS)
+                }
+                if canonical_path(requested_file) in checkpoint_files:
+                    return True
+                return requested_file.suffix.casefold() in {
+                    ".png", ".jpg", ".jpeg", ".webp", ".gif"
+                }
         except (OSError, ValueError):
             return False
         return False
