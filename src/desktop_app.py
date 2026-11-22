@@ -13,6 +13,12 @@ else:
     PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 os.environ.setdefault("ANIME_LORA_HOME", str(PROJECT_ROOT))
+if getattr(sys, "frozen", False):
+    local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    default_data_root = local_app_data / "Anime LoRA Library"
+else:
+    default_data_root = PROJECT_ROOT
+os.environ.setdefault("ANIME_LORA_DATA", str(default_data_root))
 SRC = PROJECT_ROOT / "src"
 
 sys.path.insert(0, str(SRC))
