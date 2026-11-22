@@ -13,7 +13,7 @@ from tqdm import tqdm
 CHUNK_SIZE = 1024 * 1024
 
 
-def _safe__safe_print(*values, sep=" ", end="\n", file=None, flush=False):
+def _safe_print(*values, sep=" ", end="\n", file=None, flush=False):
     """Print diagnostics without letting a legacy console encoding abort downloads."""
     stream = file if file is not None else sys.stdout
     message = sep.join(str(value) for value in values) + end
