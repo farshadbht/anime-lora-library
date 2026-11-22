@@ -1303,6 +1303,7 @@ footer {{
             <button type="submit" id="add-button">Add Character & Download</button>
         </form>
         <div id="add-status"></div>
+        <progress id="download-progress" max="100" value="0" hidden style="width:100%;margin-top:10px"></progress>
     </section>
 
     <section class="online-search-panel">
@@ -1443,6 +1444,45 @@ document.addEventListener("click", event => {{
     }}
 }});
 
+async function waitForDownload(jobId) {{
+    while (true) {{
+        await new Promise(resolve => setTimeout(resolve, 800));
+        const response = await fetch("/download-status?job_id=" + encodeURIComponent(jobId));
+        const payload = await response.json();
+        if (!response.ok || !payload.success) {{
+            throw new Error(payload.error || "Could not retrieve download progress.");
+        }}
+
+        const job = payload.job || {{}};
+        const lines = [job.message || "Working..."];
+        if (job.model_name) lines.push("Model: " + job.model_name);
+        if (job.version_total) {{
+            lines.push("Version: " + (job.version_index || 1) + " / " + job.version_total);
+        }}
+        if (job.asset_name) lines.push("Current file: " + job.asset_name);
+        if (job.asset_progress_percent !== null && job.asset_progress_percent !== undefined) {{
+            lines.push("Current file: " + job.asset_progress_percent + "%");
+            const progress = document.getElementById("download-progress");
+            progress.hidden = false;
+            progress.value = job.asset_progress_percent;
+        }} else if (job.status === "running") {{
+            document.getElementById("download-progress").hidden = true;
+        }}
+        if (job.speed_bytes_per_second > 0) {{
+            lines.push("Speed: " + (job.speed_bytes_per_second / 1024 / 1024).toFixed(2) + " MB/s");
+        }}
+        if (job.eta_seconds !== null && job.eta_seconds !== undefined && job.eta_seconds > 0) {{
+            const minutes = Math.floor(job.eta_seconds / 60);
+            const seconds = job.eta_seconds % 60;
+            lines.push("Estimated time for current file: " + minutes + "m " + seconds + "s");
+        }}
+        status.textContent = lines.join("\\n");
+
+        if (job.status === "completed") return job.result;
+        if (job.status === "failed") throw new Error(job.error || "The download failed.");
+    }}
+}}
+
 document.getElementById("add-character-form").addEventListener("submit", async function(event) {{
     event.preventDefault();
 
@@ -1451,6 +1491,7 @@ document.getElementById("add-character-form").addEventListener("submit", async f
     const franchiseType = document.getElementById("franchise-type").value;
     const button = document.getElementById("add-button");
     const status = document.getElementById("add-status");
+    const progress = document.getElementById("download-progress");
 
     const knownFranchise = franchiseCatalog.find(item =>
         item.name.toLowerCase() === franchise.toLowerCase() ||
@@ -1464,28 +1505,31 @@ document.getElementById("add-character-form").addEventListener("submit", async f
     }}
 
     button.disabled = true;
-    button.textContent = "Downloading...";
-    status.textContent = "Connecting to Civitai. The download may take some time...";
+    button.textContent = "Starting...";
+    progress.hidden = true;
+    progress.value = 0;
+    status.textContent = "Starting a background download job...";
 
     try {{
-        const response = await fetch("/add-character", {{
+        const response = await fetch("/start-download", {{
             method: "POST",
-            headers: {{
-                "Content-Type": "application/json"
-            }},
+            headers: {{ "Content-Type": "application/json" }},
             body: JSON.stringify({{
                 url,
                 anime: knownFranchise ? knownFranchise.name : franchise,
                 franchise_type: knownFranchise ? knownFranchise.type : franchiseType
             }})
         }});
-
-        const result = await response.json();
-
-        if (!response.ok || !result.success) {{
-            throw new Error(result.error || "The operation failed.");
+        const started = await response.json();
+        if (!response.ok || !started.success || !started.job_id) {{
+            throw new Error(started.error || "Could not start the download.");
         }}
 
+        button.textContent = "Downloading...";
+        status.textContent = "Download job started. You can monitor its progress here.";
+        const result = await waitForDownload(started.job_id);
+
+        progress.hidden = true;
         status.textContent =
             "SUCCESS! " + result.model + "\\n" +
             "Franchise: " + (result.franchise || result.anime) + "\\n" +
@@ -1502,6 +1546,7 @@ document.getElementById("add-character-form").addEventListener("submit", async f
         status.textContent = "ERROR: " + error.message;
         button.disabled = false;
         button.textContent = "Add Character & Download";
+        progress.hidden = true;
     }}
 }});
 
