@@ -30,7 +30,7 @@ def sha256_file(path, chunk_size=1024 * 1024):
 
 def _is_version_directory(name):
     return bool(re.match(
-        r"^(?:v(?:ersion)?[\\s._-]*\\d+|version[\\s._-]*.+|epoch[\\s._-]*\\d+|checkpoint[\\s._-]*\\d+)$",
+        r"^(?:v(?:ersion)?[\s._-]*\d+|version[\s._-]*.+|epoch[\s._-]*\d+|checkpoint[\s._-]*\d+)$",
         str(name or "").strip(),
         re.IGNORECASE
     ))
