@@ -2,9 +2,10 @@ import json
 import os
 import sys
 import shutil
+import uuid
 from pathlib import Path
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 
 PROJECT_ROOT = Path(
     os.environ.get(
@@ -20,33 +21,39 @@ from organizer import create_model_archive, safe_name, save_download_report
 from downloader import download_version_assets
 from page_extractor import extract_model_page
 from offline_site import generate_offline_site
+import generate_library as library_generator
 from generate_library import generate
-from franchise_catalog import load_catalog, find_franchise, add_franchise
+from franchise_catalog import (
+    load_catalog, find_franchise, add_franchise, update_franchise,
+    add_franchise_alias, FRANCHISE_TYPES
+)
 from download_jobs import DownloadJobManager
+from library_storage import (
+    configured_download_directory, canonical_library_file,
+    migrate_library_index, resolve_entry_storage_path,
+    scan_import_folder, find_import_duplicates, checkpoint_paths_for_entry
+)
+from external_model_page import generate_external_model_page
 
 
-DOWNLOADS = PROJECT_ROOT / "downloads"
 SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.json"
-LIBRARY_PATH = DOWNLOADS / "library.json"
+DOWNLOADS = PROJECT_ROOT / "downloads"
+LIBRARY_PATH = canonical_library_file(PROJECT_ROOT)
+PAGE_CACHE_PATH = PROJECT_ROOT / "config" / "library_pages"
 CATALOG_PATH = PROJECT_ROOT / "config" / "franchise_catalog.json"
 CATALOG_SEED_PATH = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
 DOWNLOAD_JOBS = DownloadJobManager(max_workers=1)
 
 
 def initialize_data():
-    """Create missing application data without overwriting user files."""
-    (PROJECT_ROOT / "config").mkdir(parents=True, exist_ok=True)
-    DOWNLOADS.mkdir(parents=True, exist_ok=True)
+    """Create app data and migrate the legacy library index without losing entries."""
+    global DOWNLOADS, LIBRARY_PATH
+    config_directory = PROJECT_ROOT / "config"
+    config_directory.mkdir(parents=True, exist_ok=True)
     (PROJECT_ROOT / "logs").mkdir(parents=True, exist_ok=True)
 
-    if not LIBRARY_PATH.exists():
-        LIBRARY_PATH.write_text(
-            json.dumps({"anime": []}, ensure_ascii=False, indent=2),
-            encoding="utf-8"
-        )
-
     if not SETTINGS_PATH.exists():
-        default_settings = {
+        current_settings = {
             "api_key": "",
             "download_directory": "downloads",
             "browser": {"headless": False},
@@ -57,18 +64,22 @@ def initialize_data():
             },
             "content_preferences": {"mature_content_enabled": False}
         }
-        SETTINGS_PATH.write_text(
-            json.dumps(default_settings, ensure_ascii=False, indent=2),
-            encoding="utf-8"
-        )
     else:
         current_settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-        preferences = current_settings.setdefault("content_preferences", {})
-        preferences.setdefault("mature_content_enabled", False)
-        SETTINGS_PATH.write_text(
-            json.dumps(current_settings, ensure_ascii=False, indent=2),
-            encoding="utf-8"
+        current_settings.setdefault("content_preferences", {}).setdefault(
+            "mature_content_enabled", False
         )
+        current_settings.setdefault("download_directory", "downloads")
+
+    DOWNLOADS = configured_download_directory(PROJECT_ROOT, current_settings)
+    LIBRARY_PATH = canonical_library_file(PROJECT_ROOT)
+    migrate_library_index(PROJECT_ROOT / "downloads" / "library.json", LIBRARY_PATH)
+    SETTINGS_PATH.write_text(
+        json.dumps(current_settings, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    library_generator.ROOT = DOWNLOADS
+    library_generator.CONFIG = LIBRARY_PATH
 
     # Keep the legacy library structure while adding a unified local catalog.
     current_library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
@@ -225,7 +236,10 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
     # Prevent adding a model already present in the library.
     for anime in library.get("anime", []):
         for character in anime.get("characters", []):
-            existing_folder = DOWNLOADS / character["folder"]
+            try:
+                existing_folder = resolve_entry_storage_path(character, DOWNLOADS)
+            except (ValueError, OSError):
+                existing_folder = DOWNLOADS / character.get("folder", "")
             metadata_path = existing_folder / "Metadata.json"
 
             if metadata_path.exists():
@@ -311,8 +325,17 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
     character_name = extract_character_name(model_name)
 
     anime_entry["characters"].append({
+        "id": str(uuid.uuid4()),
         "name": character_name,
-        "folder": relative_folder
+        "folder": relative_folder,
+        "storage_type": "managed",
+        "storage_path": str(root.resolve()),
+        "civitai_model_id": model_id,
+        "checkpoint_files": [
+            path.relative_to(root).as_posix()
+            for path in sorted((root / "Versions").glob("*/Files/*"))
+            if path.is_file()
+        ]
     })
 
     LIBRARY_PATH.write_text(
@@ -532,6 +555,277 @@ def search_civitai_models(
     }
 
 
+
+
+def _library_entries(library=None):
+    library = library or json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    return [
+        entry
+        for franchise in library.get("anime", [])
+        for entry in franchise.get("characters", [])
+    ]
+
+
+def _find_library_entry(entry_id, library=None):
+    return next(
+        (entry for entry in _library_entries(library)
+         if str(entry.get("id") or entry.get("folder")) == str(entry_id)),
+        None
+    )
+
+
+def scan_external_models(folder):
+    """Scan a user-selected folder and annotate candidates with duplicate matches."""
+    scanned = scan_import_folder(folder)
+    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    duplicates = find_import_duplicates(
+        scanned["candidates"], library, DOWNLOADS
+    )
+    for candidate in scanned["candidates"]:
+        candidate["duplicates"] = duplicates.get(candidate["candidate_key"], [])
+        candidate["is_duplicate"] = bool(candidate["duplicates"])
+    return scanned
+
+
+def import_external_models(folder, candidate_keys, anime_name, franchise_type=None):
+    """Register selected external models without copying or modifying their files."""
+    if not isinstance(candidate_keys, list) or not candidate_keys:
+        raise ValueError("Select at least one model folder or checkpoint.")
+    if not anime_name:
+        raise ValueError("Choose a franchise before importing.")
+
+    scanned = scan_import_folder(folder)
+    selected_keys = {str(value) for value in candidate_keys}
+    candidates = [
+        item for item in scanned["candidates"]
+        if item["candidate_key"] in selected_keys
+    ]
+    if len(candidates) != len(selected_keys):
+        raise ValueError("The selected import list changed. Scan the folder again.")
+
+    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    duplicates = find_import_duplicates(candidates, library, DOWNLOADS)
+    catalog = load_catalog(
+        CATALOG_PATH, CATALOG_SEED_PATH,
+        [item.get("name") for item in library.get("anime", [])]
+    )
+    franchise = find_franchise(catalog, anime_name)
+    if franchise is None:
+        franchise = add_franchise(
+            CATALOG_PATH, anime_name, franchise_type, CATALOG_SEED_PATH
+        )
+    anime_entry = next(
+        (item for item in library.get("anime", [])
+         if item["name"].casefold() == franchise["name"].casefold()),
+        None
+    )
+    if anime_entry is None:
+        anime_entry = {"name": franchise["name"], "characters": []}
+        library.setdefault("anime", []).append(anime_entry)
+
+    imported = []
+    skipped = []
+    for candidate in candidates:
+        key = candidate["candidate_key"]
+        if key in duplicates:
+            skipped.append({
+                "name": candidate["name"],
+                "reason": "Duplicate detected",
+                "matches": duplicates[key]
+            })
+            continue
+
+        entry_id = str(uuid.uuid4())
+        storage_root = Path(candidate["storage_path"]).resolve(strict=True)
+        metadata = {}
+        metadata_path = storage_root / "Metadata.json"
+        if metadata_path.is_file():
+            try:
+                loaded = json.loads(metadata_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    metadata = loaded
+            except (OSError, json.JSONDecodeError):
+                metadata = {}
+
+        entry = {
+            "id": entry_id,
+            "name": candidate["name"],
+            "folder": "external:" + entry_id,
+            "storage_type": "external",
+            "storage_path": str(storage_root),
+            "checkpoint_files": candidate["checkpoint_files"],
+            "civitai_model_id": metadata.get("id"),
+            "metadata": {
+                "name": metadata.get("name", candidate["name"]),
+                "description": metadata.get("description", ""),
+                "creator": metadata.get("creator", {}),
+                "baseModels": metadata.get("baseModels", [])
+            }
+        }
+        anime_entry.setdefault("characters", []).append(entry)
+        page_path = PAGE_CACHE_PATH / entry_id / "index.html"
+        generate_external_model_page(entry, page_path)
+        imported.append(entry["name"])
+
+    LIBRARY_PATH.write_text(
+        json.dumps(library, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    generate()
+    return {
+        "success": True,
+        "imported": imported,
+        "skipped": skipped,
+        "imported_count": len(imported),
+        "skipped_count": len(skipped),
+        "files_were_moved": False
+    }
+
+
+def library_health_check():
+    """Report missing folders and checkpoint files without changing the library."""
+    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    issues = []
+    checked = 0
+    for franchise in library.get("anime", []):
+        for entry in franchise.get("characters", []):
+            checked += 1
+            try:
+                root = resolve_entry_storage_path(entry, DOWNLOADS)
+                if not root.exists():
+                    issues.append({
+                        "entry_id": entry.get("id") or entry.get("folder"),
+                        "name": entry.get("name"),
+                        "franchise": franchise.get("name"),
+                        "issue": "missing_folder",
+                        "path": str(root)
+                    })
+                    continue
+                for checkpoint in checkpoint_paths_for_entry(entry, DOWNLOADS):
+                    if not checkpoint.is_file():
+                        issues.append({
+                            "entry_id": entry.get("id") or entry.get("folder"),
+                            "name": entry.get("name"),
+                            "franchise": franchise.get("name"),
+                            "issue": "missing_checkpoint",
+                            "path": str(checkpoint)
+                        })
+            except (OSError, ValueError) as error:
+                issues.append({
+                    "entry_id": entry.get("id") or entry.get("folder"),
+                    "name": entry.get("name"),
+                    "franchise": franchise.get("name"),
+                    "issue": "invalid_location",
+                    "details": str(error)
+                })
+    return {"success": True, "checked_entries": checked, "issue_count": len(issues), "issues": issues}
+
+
+def update_storage_directory(path):
+    """Change the managed download root while pinning existing entries to their old paths."""
+    global DOWNLOADS
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("Enter a valid download directory.")
+    settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    settings["download_directory"] = str(Path(path).expanduser())
+    new_root = configured_download_directory(PROJECT_ROOT, settings)
+
+    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    for franchise in library.get("anime", []):
+        for entry in franchise.get("characters", []):
+            if not entry.get("storage_path"):
+                legacy = Path(entry.get("folder", ""))
+                old_path = legacy if legacy.is_absolute() else DOWNLOADS / legacy
+                entry["storage_path"] = str(old_path.resolve(strict=False))
+                entry.setdefault("storage_type", "managed")
+            if not entry.get("id"):
+                entry["id"] = str(uuid.uuid4())
+
+    LIBRARY_PATH.write_text(
+        json.dumps(library, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    SETTINGS_PATH.write_text(
+        json.dumps(settings, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    DOWNLOADS = new_root
+    library_generator.ROOT = DOWNLOADS
+    library_generator.CONFIG = LIBRARY_PATH
+    generate()
+    return {"success": True, "download_directory": str(DOWNLOADS)}
+
+
+def edit_franchise(current_name, new_name, franchise_type, aliases):
+    """Edit catalog data and keep the library's franchise section in sync."""
+    result = update_franchise(
+        CATALOG_PATH, current_name, new_name, franchise_type,
+        aliases, CATALOG_SEED_PATH
+    )
+    previous_name = result["previous_name"]
+    if previous_name.casefold() != result["entry"]["name"].casefold():
+        library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+        for franchise in library.get("anime", []):
+            if franchise["name"].casefold() == previous_name.casefold():
+                franchise["name"] = result["entry"]["name"]
+        LIBRARY_PATH.write_text(
+            json.dumps(library, ensure_ascii=False, indent=2),
+            encoding="utf-8"
+        )
+    generate()
+    return {"success": True, "franchise": result["entry"]}
+
+
+def move_characters(source_name, target_name, entry_ids, target_type=None):
+    """Move one or more entries; create a destination franchise when requested."""
+    if not isinstance(entry_ids, list) or not entry_ids:
+        raise ValueError("Select at least one character.")
+    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    source = next((item for item in library.get("anime", [])
+                   if item["name"].casefold() == str(source_name).casefold()), None)
+    if source is None:
+        raise ValueError("The source franchise was not found.")
+
+    catalog = load_catalog(CATALOG_PATH, CATALOG_SEED_PATH)
+    destination_catalog = find_franchise(catalog, target_name)
+    if destination_catalog is None:
+        if not target_type:
+            raise ValueError("Choose an existing destination or provide a new franchise type.")
+        destination_catalog = add_franchise(
+            CATALOG_PATH, target_name, target_type, CATALOG_SEED_PATH
+        )
+    target_name = destination_catalog["name"]
+    destination = next((item for item in library.get("anime", [])
+                        if item["name"].casefold() == target_name.casefold()), None)
+    if destination is None:
+        destination = {"name": target_name, "characters": []}
+        library.setdefault("anime", []).append(destination)
+    if source is destination:
+        raise ValueError("The destination must be different from the source.")
+
+    selected = []
+    for entry_id in dict.fromkeys(str(value) for value in entry_ids):
+        item = next((entry for entry in source.get("characters", [])
+                     if str(entry.get("id") or entry.get("folder")) == entry_id), None)
+        if item is None:
+            raise ValueError("One or more selected characters are no longer in the source franchise.")
+        selected.append(item)
+    target_ids = {str(item.get("id") or item.get("folder"))
+                  for item in destination.get("characters", [])}
+    if any(str(item.get("id") or item.get("folder")) in target_ids for item in selected):
+        raise ValueError("A selected character already exists in the destination.")
+
+    for item in selected:
+        source["characters"].remove(item)
+        destination.setdefault("characters", []).append(item)
+    LIBRARY_PATH.write_text(
+        json.dumps(library, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    generate()
+    return {"success": True, "moved": [item["name"] for item in selected],
+            "source_franchise": source["name"], "target_franchise": destination["name"]}
+
 def remove_character(anime_name, folder_name):
     """Remove a character from the library without deleting its archive."""
     if not anime_name or not folder_name:
@@ -667,9 +961,17 @@ def validate_archive_folder(folder_name):
     return target
 
 
-def open_archive_folder(folder_name):
-    """Open one validated model archive in Windows File Explorer."""
-    target = validate_archive_folder(folder_name)
+def open_archive_folder(folder_name="", entry_id=None):
+    """Open a managed archive or an externally registered model folder."""
+    if entry_id:
+        entry = _find_library_entry(entry_id)
+        if entry is None:
+            raise ValueError("The selected library entry was not found.")
+        target = resolve_entry_storage_path(entry, DOWNLOADS)
+        if not target.is_dir():
+            target = target.parent
+    else:
+        target = validate_archive_folder(folder_name)
 
     if not hasattr(os, "startfile"):
         raise RuntimeError("Opening model folders is supported on Windows.")
@@ -779,24 +1081,52 @@ class LibraryHandler(SimpleHTTPRequestHandler):
         )
         super().end_headers()
 
+    def translate_path(self, path):
+        parsed = urlparse(path)
+        request_path = unquote(parsed.path)
+        if request_path.startswith("/downloads/") or request_path == "/downloads":
+            relative = request_path[len("/downloads"):].lstrip("/")
+            return str((DOWNLOADS / relative).resolve(strict=False))
+        for prefix in ("/library-files/", "/_library/"):
+            if request_path.startswith(prefix):
+                parts = request_path[len(prefix):].split("/")
+                if len(parts) < 2:
+                    return str(PROJECT_ROOT / "__invalid_library_path__")
+                entry = _find_library_entry(parts[0])
+                if entry is None:
+                    return str(PROJECT_ROOT / "__invalid_library_path__")
+                root = resolve_entry_storage_path(entry, DOWNLOADS)
+                return str((root.joinpath(*parts[1:])).resolve(strict=False))
+        if request_path.startswith("/library-pages/"):
+            relative = request_path[len("/library-pages/"):]
+            return str((PAGE_CACHE_PATH / relative).resolve(strict=False))
+        return super().translate_path(path)
+
     def _is_allowed_static_path(self):
-        """Allow static requests only inside the downloads directory."""
-        request_path = urlparse(self.path).path
-
-        if not (
-            request_path == "/downloads"
-            or request_path.startswith("/downloads/")
-        ):
-            return False
-
+        """Allow generated pages and files only inside registered roots."""
+        request_path = unquote(urlparse(self.path).path)
         try:
-            requested_file = Path(
-                super().translate_path(self.path)
-            ).resolve()
-            requested_file.relative_to(DOWNLOADS.resolve())
-            return True
+            requested_file = Path(self.translate_path(self.path)).resolve(strict=False)
+            if request_path == "/downloads" or request_path.startswith("/downloads/"):
+                requested_file.relative_to(DOWNLOADS.resolve())
+                return True
+            if request_path.startswith("/library-pages/"):
+                requested_file.relative_to(PAGE_CACHE_PATH.resolve())
+                return True
+            if request_path.startswith(("/library-files/", "/_library/")):
+                parts = request_path.split("/")
+                if len(parts) < 3:
+                    return False
+                entry = _find_library_entry(parts[2])
+                if entry is None:
+                    return False
+                requested_file.relative_to(
+                    resolve_entry_storage_path(entry, DOWNLOADS).resolve()
+                )
+                return True
         except (OSError, ValueError):
             return False
+        return False
 
     def do_GET(self):
         parsed_url = urlparse(self.path)
@@ -821,7 +1151,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
             self.send_json(200, {
                 "success": True,
-                "mature_content_enabled": mature_content_enabled(settings)
+                "mature_content_enabled": mature_content_enabled(settings),
+                "download_directory": str(DOWNLOADS)
             })
             return
         if not self._is_allowed_static_path():
@@ -857,7 +1188,13 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/restore-character",
             "/delete-character",
             "/move-character",
-            "/open-folder"
+            "/open-folder",
+            "/scan-import",
+            "/import-models",
+            "/storage-settings",
+            "/library-health",
+            "/edit-franchise",
+            "/move-characters"
         ):
             self.send_error(404)
             return
@@ -870,7 +1207,36 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             data = json.loads(self.rfile.read(length).decode("utf-8"))
 
             if route == "/open-folder":
-                result = open_archive_folder(data.get("folder", ""))
+                result = open_archive_folder(
+                    data.get("folder", ""), data.get("entry_id")
+                )
+            elif route == "/scan-import":
+                result = scan_external_models(data.get("folder", ""))
+            elif route == "/import-models":
+                result = import_external_models(
+                    data.get("folder", ""),
+                    data.get("candidate_keys", []),
+                    data.get("anime", "").strip(),
+                    data.get("franchise_type")
+                )
+            elif route == "/storage-settings":
+                result = update_storage_directory(data.get("download_directory", ""))
+            elif route == "/library-health":
+                result = library_health_check()
+            elif route == "/edit-franchise":
+                result = edit_franchise(
+                    data.get("current_name", ""),
+                    data.get("name", ""),
+                    data.get("type", ""),
+                    data.get("aliases", [])
+                )
+            elif route == "/move-characters":
+                result = move_characters(
+                    data.get("source_franchise", ""),
+                    data.get("target_franchise", ""),
+                    data.get("entry_ids", []),
+                    data.get("target_type")
+                )
             elif route == "/start-download":
                 job_id = DOWNLOAD_JOBS.submit(
                     add_character,
