@@ -596,7 +596,7 @@ footer {
         <button type="button" data-view="franchises"><span class="nav-icon">◈</span><span class="nav-label">Franchises</span></button>
         <button type="button" data-view="archives"><span class="nav-icon">▤</span><span class="nav-label">Archives</span></button>
         <button type="button" data-view="import"><span class="nav-icon">⇧</span><span class="nav-label">Import</span></button>
-        <button type="button" data-view="settings"><span class="nav-icon">⚙</span><span class="nav-label">Settings</span></button>
+        <button type="button" data-view="settings"><span class="nav-icon">⚙</span><span class="nav-label">Civitai API Key</span></button>
       </nav>
       <div class="workspace-content">
         <section class="view-section active" id="view-overview">
@@ -660,9 +660,9 @@ footer {
           </section>
         </section>
         <section class="view-section" id="view-settings">
-          <h2 class="overview-heading">Application settings</h2>
+          <h2 class="overview-heading">Civitai API Key</h2>
           <section class="panel">
-            <h2>Civitai API key</h2>
+            <h2>Civitai API Key</h2>
             <p class="panel-description">A key is needed for authenticated downloads. You can add, replace, test or remove it at any time. The key is stored locally in your settings file and is never displayed again after saving.</p>
             <div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center">
               <input id="api-key-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Civitai API key" style="flex:1;min-width:220px;padding:11px;background:#17171d;border:1px solid #494956;border-radius:6px;color:white;font-size:13px">
@@ -692,12 +692,24 @@ const manageData = JSON.parse(document.getElementById("manage-data").textContent
 const archiveData = JSON.parse(document.getElementById("archive-data").textContent);
 const franchiseData = JSON.parse(document.getElementById("franchise-data").textContent);
 
+function activateManageView(view) {
+    const button = document.querySelector('.manage-nav button[data-view="' + view + '"]');
+    if (!button) return false;
+    document.querySelectorAll(".manage-nav button").forEach(item => item.classList.toggle("active", item === button));
+    document.querySelectorAll(".view-section").forEach(section => section.classList.toggle("active", section.id === "view-" + view));
+    return true;
+}
 document.querySelectorAll(".manage-nav button").forEach(button => {
-    button.addEventListener("click", () => {
-        document.querySelectorAll(".manage-nav button").forEach(item => item.classList.toggle("active", item === button));
-        document.querySelectorAll(".view-section").forEach(section => section.classList.toggle("active", section.id === "view-" + button.dataset.view));
-    });
+    button.addEventListener("click", () => activateManageView(button.dataset.view));
 });
+
+const requestedView = new URLSearchParams(window.location.search).get("view");
+if (requestedView === "settings" && activateManageView(requestedView)) {
+    document.title = "Civitai API Key";
+    document.querySelector("header h1").textContent = "Civitai API Key";
+    document.querySelector("header .subtitle").textContent = "Manage your Civitai authentication key";
+    document.querySelector("main > .intro").hidden = true;
+}
 function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
 }
@@ -1220,11 +1232,18 @@ header p {{
     font-size: 12px;
 }}
 
-.manage-link {{
+.header-actions {{
     position: absolute;
     right: 4%;
     top: 50%;
     transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}}
+
+.manage-link {{
+    position: static;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -1366,17 +1385,15 @@ main {{
 .franchise-type-label {{margin-left:10px;padding:3px 7px;border:1px solid #51465f;border-radius:10px;color:#c9a7ff;font-size:10px;font-weight:normal;vertical-align:middle}}
 
 @media (max-width: 750px) {{
-    header {{
-        padding-right: 145px;
+    .header-actions {{
+        position: static;
+        transform: none;
+        margin-top: 14px;
+        flex-wrap: wrap;
     }}
 
     .manage-link {{
-        right: 4%;
         padding: 8px 10px;
-    }}
-
-    .manage-link span:last-child {{
-        display: none;
     }}
 
     .add-form {{
@@ -1625,10 +1642,16 @@ footer {{
 <header>
     <h1>My Franchise LoRA Library</h1>
     <p>Personal Offline Collection</p>
-    <a class="manage-link" href="manage.html" title="Manage characters and archives">
-        <span class="trash-icon">&#128465;</span>
-        <span>Manage Library</span>
-    </a>
+    <nav class="header-actions" aria-label="Main navigation">
+        <a class="manage-link" href="manage.html" title="Manage characters, franchises, archives, and imports">
+            <span class="trash-icon">&#9638;</span>
+            <span>Manage Library</span>
+        </a>
+        <a class="manage-link" href="manage.html?view=settings" title="Configure your Civitai API key">
+            <span class="trash-icon">&#9881;</span>
+            <span>Settings</span>
+        </a>
+    </nav>
 </header>
 
 <main>
