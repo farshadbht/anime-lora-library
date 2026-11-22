@@ -1,7 +1,68 @@
 import time
 import unittest
+import tempfile
+from pathlib import Path
 
 from src.download_jobs import DownloadJobManager
+from src.downloader import download_file
+
+
+class DownloadProgressCallbackTests(unittest.TestCase):
+    def test_download_file_emits_byte_progress_and_completion(self):
+        class FakeResponse:
+            status_code = 200
+            headers = {"Content-Length": "6"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, chunk_size):
+                yield b"abc"
+                yield b"def"
+
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                return FakeResponse()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            events = []
+            destination = Path(temporary) / "fixture.bin"
+            download_file(
+                FakeSession(),
+                "https://example.test/fixture.bin",
+                destination,
+                expected_size=6,
+                progress_callback=events.append
+            )
+
+            self.assertEqual(destination.read_bytes(), b"abcdef")
+            self.assertTrue(any(event.get("downloaded_bytes") == 6 for event in events))
+            self.assertTrue(any(event.get("asset_completed") is True for event in events))
+
+    def test_existing_file_is_reported_as_already_present(self):
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                raise AssertionError("An existing valid file should not be downloaded again.")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "fixture.bin"
+            destination.write_bytes(b"existing")
+            events = []
+            download_file(
+                FakeSession(),
+                "https://example.test/fixture.bin",
+                destination,
+                expected_size=8,
+                progress_callback=events.append
+            )
+
+            self.assertTrue(any(event.get("asset_already_present") is True for event in events))
 
 
 class DownloadJobManagerTests(unittest.TestCase):
