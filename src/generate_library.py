@@ -90,6 +90,12 @@ def get_model_info(folder, character=None):
     if not isinstance(checkpoints, list):
         checkpoints = []
 
+    if not checkpoints and character:
+        checkpoints = [
+            Path(value).name for value in character.get("checkpoint_files", [])
+            if isinstance(value, str)
+        ]
+
     if not checkpoints:
         versions_folder = folder / "Versions"
         if versions_folder.exists():
