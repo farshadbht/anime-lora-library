@@ -98,35 +98,60 @@ def initialize_data():
 
 
 def refresh_offline_pages():
-    """Regenerate legacy model pages when they lack current application controls."""
+    """Refresh managed archive pages and bind them to stable library entry IDs."""
     refreshed = 0
-
     if not DOWNLOADS.is_dir():
         return refreshed
 
-    for folder in DOWNLOADS.iterdir():
-        if not folder.is_dir():
-            continue
-        if not (folder / "Metadata.json").is_file():
-            continue
-        if not (folder / "ArchiveIndex.json").is_file():
-            continue
-
-        page = folder / "index.html"
+    library = (
+        json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+        if LIBRARY_PATH.is_file() else {"anime": []}
+    )
+    entry_ids_by_path = {}
+    for entry in _library_entries(library):
         try:
-            page_html = page.read_text(encoding="utf-8") if page.is_file() else ""
-        except (OSError, UnicodeError):
-            page_html = ""
-
-        if 'class="open-folder-button"' in page_html:
+            entry_path = resolve_entry_storage_path(entry, DOWNLOADS)
+            if entry.get("id"):
+                entry_ids_by_path[str(entry_path.resolve(strict=False))] = str(entry["id"])
+        except (OSError, ValueError):
             continue
 
+    settings = (
+        json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        if SETTINGS_PATH.is_file() else {}
+    )
+    roots = [DOWNLOADS.resolve(strict=False)]
+    for value in settings.get("managed_download_directories", []):
         try:
-            generate_offline_site(folder)
-            refreshed += 1
-        except Exception as error:
-            print(f"WARNING: Could not refresh model page for {folder.name}: {error}")
+            root = Path(value).expanduser().resolve(strict=False)
+            if root not in roots:
+                roots.append(root)
+        except (TypeError, OSError):
+            continue
 
+    for managed_root in roots:
+        if not managed_root.is_dir():
+            continue
+        for folder in managed_root.iterdir():
+            if not folder.is_dir() or not (
+                (folder / "Metadata.json").is_file()
+                and (folder / "ArchiveIndex.json").is_file()
+            ):
+                continue
+            entry_id = entry_ids_by_path.get(str(folder.resolve(strict=False)))
+            page = folder / "index.html"
+            try:
+                page_html = page.read_text(encoding="utf-8") if page.is_file() else ""
+            except (OSError, UnicodeError):
+                page_html = ""
+            expected_marker = f"const MODEL_ENTRY_ID = {json.dumps(entry_id)};"
+            if expected_marker in page_html and 'href="/downloads/index.html"' in page_html:
+                continue
+            try:
+                generate_offline_site(folder, entry_id=entry_id)
+                refreshed += 1
+            except Exception as error:
+                print(f"WARNING: Could not refresh model page for {folder.name}: {error}")
     return refreshed
 
 
@@ -307,8 +332,9 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
         selected_version_id=selected_version_id
     )
 
-    # Generate the character's offline page, including its back button.
-    character_page = generate_offline_site(root)
+    # Generate the character's offline page with a stable library entry ID.
+    library_entry_id = str(uuid.uuid4())
+    character_page = generate_offline_site(root, entry_id=library_entry_id)
 
     # Find or create the anime section.
     anime_entry = next(
@@ -331,7 +357,7 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
     character_name = extract_character_name(model_name)
 
     anime_entry["characters"].append({
-        "id": str(uuid.uuid4()),
+        "id": library_entry_id,
         "name": character_name,
         "folder": relative_folder,
         "storage_type": "managed",
@@ -1122,8 +1148,10 @@ def restore_character(folder_name, anime_name):
         stored_folder = target.relative_to(DOWNLOADS.resolve()).as_posix()
     except ValueError:
         stored_folder = str(target)
+    restored_entry_id = str(uuid.uuid4())
+    generate_offline_site(target, entry_id=restored_entry_id)
     anime_entry.setdefault("characters", []).append({
-        "id": str(uuid.uuid4()),
+        "id": restored_entry_id,
         "name": character_name,
         "folder": stored_folder,
         "storage_type": "managed",
