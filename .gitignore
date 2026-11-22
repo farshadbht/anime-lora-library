@@ -21,3 +21,8 @@ installer_output/
 Thumbs.db
 .DS_Store
 .vscode/
+
+# Local library index, franchise catalog and generated imported-model pages
+config/library.json
+config/franchise_catalog.json
+config/library_pages/
