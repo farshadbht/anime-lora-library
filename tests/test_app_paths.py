@@ -27,6 +27,8 @@ class ResolveDataRootTests(unittest.TestCase):
             config = data_root / "config"
             with (
                 patch.object(library_server, "DATA_ROOT", data_root),
+                patch.object(library_server, "DOWNLOADS", data_root / "downloads"),
+                patch.object(library_server, "LIBRARY_PATH", config / "library.json"),
                 patch.object(library_server, "SETTINGS_PATH", config / "settings.json"),
                 patch.object(library_server, "CATALOG_PATH", config / "franchise_catalog.json"),
                 patch.object(library_server, "refresh_offline_pages", return_value=0),
