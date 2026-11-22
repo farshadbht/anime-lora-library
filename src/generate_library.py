@@ -79,17 +79,27 @@ def get_model_info(folder, character=None):
         artist = creator.get("username", "Unknown") if isinstance(creator, dict) else str(creator)
         return checkpoints, artist, embedded
 
-    data = json.loads(metadata_path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = (character or {}).get("metadata")
+        if not isinstance(data, dict):
+            data = {}
 
     checkpoints = data.get("baseModels", [])
+    if not isinstance(checkpoints, list):
+        checkpoints = []
 
     if not checkpoints:
         versions_folder = folder / "Versions"
         if versions_folder.exists():
             for version_file in versions_folder.glob("*/VersionMetadata.json"):
-                version_data = json.loads(
-                    version_file.read_text(encoding="utf-8")
-                )
+                try:
+                    version_data = json.loads(
+                        version_file.read_text(encoding="utf-8")
+                    )
+                except (OSError, json.JSONDecodeError):
+                    continue
                 base = version_data.get("baseModel")
                 if base and base not in checkpoints:
                     checkpoints.append(base)
