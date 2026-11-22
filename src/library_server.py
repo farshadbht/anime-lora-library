@@ -1469,6 +1469,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    initialize_data()
     address = ("127.0.0.1", 8765)
 
     server = ThreadingHTTPServer(address, LibraryHandler)
