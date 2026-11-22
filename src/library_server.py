@@ -1025,7 +1025,10 @@ def validate_archive_folder(folder_name):
             raise ValueError("Invalid archive folder name.")
         target = (DOWNLOADS / folder_name).resolve(strict=False)
 
-    settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    settings = (
+        json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        if SETTINGS_PATH.is_file() else {}
+    )
     roots = [DOWNLOADS.resolve(strict=False)]
     for value in settings.get("managed_download_directories", []):
         try:
@@ -1056,7 +1059,8 @@ def open_archive_folder(folder_name="", entry_id=None):
             target = target.parent
     else:
         matches = []
-        for entry in _library_entries():
+        entries = _library_entries() if LIBRARY_PATH.is_file() else []
+        for entry in entries:
             try:
                 candidate = resolve_entry_storage_path(entry, DOWNLOADS)
                 if candidate.name.casefold() == str(folder_name).casefold():
