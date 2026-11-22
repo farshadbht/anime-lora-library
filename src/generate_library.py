@@ -483,6 +483,11 @@ footer {
 .inventory-toolbar{display:flex;gap:9px;margin-bottom:13px;flex-wrap:wrap}
 .inventory-toolbar input,.inventory-toolbar select,.catalog-search{min-width:0;padding:11px;background:#17171d;border:1px solid #494956;border-radius:6px;color:#eee;font-size:12px}
 .inventory-toolbar input{flex:1;min-width:190px}.inventory-toolbar select{min-width:170px}
+.bulk-toolbar{display:grid;grid-template-columns:auto minmax(160px,1fr) minmax(180px,1fr) auto;gap:8px;align-items:center;margin:0 0 13px;padding:10px;background:#20202a;border:1px solid #383842;border-radius:8px;color:#aaa;font-size:11px}
+.bulk-toolbar input,.bulk-toolbar select{min-width:0;padding:9px;background:#17171d;border:1px solid #494956;border-radius:6px;color:#eee;font-size:11px}
+.inventory-select{display:flex;align-items:center;gap:6px;margin-bottom:7px;color:#aaa;font-size:10px}
+.inventory-select input{accent-color:#9b76c8}
+@media(max-width:760px){.bulk-toolbar{grid-template-columns:1fr 1fr}.bulk-toolbar span{grid-column:1/-1}}
 .inventory-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:11px}
 .inventory-card{overflow:hidden;background:#22222b;border:1px solid #383842;border-radius:9px;min-width:0}
 .inventory-card img,.inventory-card-placeholder{display:block;width:100%;height:135px;object-fit:contain;background:#17171d}
@@ -557,6 +562,7 @@ footer {
         <section class="view-section" id="view-characters">
           <h2 class="overview-heading">Character collection</h2>
           <div class="inventory-toolbar"><input type="search" id="inventory-search" placeholder="Search characters, franchises, or folders..."><select id="inventory-franchise"><option value="">All franchises</option></select></div>
+          <div class="bulk-toolbar"><span id="bulk-selection-count">0 selected</span><input id="bulk-target-franchise" type="text" placeholder="Move selected to franchise..."><select id="bulk-target-type"><option value="">Choose type if new...</option>__FRANCHISE_TYPE_OPTIONS__</select><button class="move-button" id="bulk-move-button" type="button" disabled>Move Selected</button></div>
           <div class="inventory-grid" id="inventory-grid"></div><div class="inventory-pagination" id="inventory-pagination"></div>
           <section class="panel remove-panel" style="margin-top:18px">
             <h2>Remove from library</h2><p class="panel-description">This removes the character listing only. Downloaded archives and files remain safe.</p>
@@ -627,6 +633,12 @@ const inventoryGrid = document.getElementById("inventory-grid");
 const inventoryPagination = document.getElementById("inventory-pagination");
 let inventoryPage = 0;
 const inventoryPageSize = 48;
+const selectedCharacterIds=new Set();
+const bulkMoveButton=document.getElementById("bulk-move-button");
+function updateBulkSelection(){
+ document.getElementById("bulk-selection-count").textContent=selectedCharacterIds.size+" selected";
+ bulkMoveButton.disabled=selectedCharacterIds.size===0||!document.getElementById("bulk-target-franchise").value.trim();
+}
 manageData.forEach(entry => { const option=document.createElement("option"); option.value=entry.anime; option.textContent=entry.anime+" · "+entry.type; inventoryFranchise.appendChild(option); });
 function renderInventory() {
     const q=inventorySearch.value.trim().toLowerCase(), f=inventoryFranchise.value;
@@ -637,7 +649,10 @@ function renderInventory() {
     shown.forEach(x=>{
         const card=document.createElement("article"); card.className="inventory-card";
         const media=x.preview?'<img loading="lazy" src="'+x.preview.replace(/"/g,"&quot;")+'" alt="">':'<div class="inventory-card-placeholder">▣</div>';
-        card.innerHTML=media+'<div class="inventory-card-body"><a class="inventory-card-title" href="'+x.url.replace(/"/g,"&quot;")+'">'+escapeHtml(x.name)+'</a><div class="inventory-card-meta">'+escapeHtml(x.anime)+'<br>'+escapeHtml(x.type)+'<br>'+escapeHtml(x.folder)+'</div><div class="inventory-card-actions"><a href="'+x.url.replace(/"/g,"&quot;")+'">Open character page ↗</a></div></div>';
+        card.innerHTML=media+'<div class="inventory-card-body"><label class="inventory-select"><input type="checkbox" class="inventory-entry-check" value="'+escapeHtml(x.id)+'"> Select for bulk move</label><a class="inventory-card-title" href="'+x.url.replace(/"/g,"&quot;")+'">'+escapeHtml(x.name)+'</a><div class="inventory-card-meta">'+escapeHtml(x.anime)+'<br>'+escapeHtml(x.type)+'<br>'+escapeHtml(x.folder)+'</div><div class="inventory-card-actions"><a href="'+x.url.replace(/"/g,"&quot;")+'">Open character page ↗</a></div></div>';
+        const entryCheck=card.querySelector(".inventory-entry-check");
+        entryCheck.checked=selectedCharacterIds.has(String(x.id));
+        entryCheck.addEventListener("change",()=>{if(entryCheck.checked)selectedCharacterIds.add(String(x.id));else selectedCharacterIds.delete(String(x.id));updateBulkSelection();});
         inventoryGrid.appendChild(card);
     });
     inventoryPagination.innerHTML=""; const label=document.createElement("span");
@@ -649,6 +664,18 @@ function renderInventory() {
 }
 inventorySearch.addEventListener("input",()=>{inventoryPage=0;renderInventory();});
 inventoryFranchise.addEventListener("change",()=>{inventoryPage=0;renderInventory();});renderInventory();
+document.getElementById("bulk-target-franchise").addEventListener("input",updateBulkSelection);
+bulkMoveButton.addEventListener("click",async()=>{
+ const target_franchise=document.getElementById("bulk-target-franchise").value.trim();
+ const target_type=document.getElementById("bulk-target-type").value;
+ if(!target_franchise||!selectedCharacterIds.size)return;
+ bulkMoveButton.disabled=true;const status=document.getElementById("move-status");status.textContent="Moving selected characters...";
+ try{const response=await fetch("/move-characters",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({target_franchise,entry_ids:Array.from(selectedCharacterIds),target_type})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Bulk move failed.");
+ status.textContent=result.moved.length+" character(s) moved to "+result.target_franchise+". Downloaded files were not changed. Refreshing...";
+ setTimeout(()=>window.location.reload(),1100);
+ }catch(error){status.textContent="ERROR: "+error.message;updateBulkSelection();}
+});
 
 const franchiseGrid=document.getElementById("franchise-grid"), franchiseEmpty=document.getElementById("franchise-empty");
 async function editFranchise(item){
