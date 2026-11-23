@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import requests
 
-from src.download_control import DownloadCancelled, DownloadControl
+from src.download_control import DownloadCancelled, DownloadControl, DownloadNetworkError
 from src.download_jobs import DownloadJobManager
 from src.downloader import download_file, download_version_assets
 
@@ -187,6 +187,29 @@ class DownloadProgressCallbackTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), b"abc")
             self.assertEqual(len(calls), 2)
             self.assertTrue(any(event.get("stage") == "retrying" for event in events))
+
+    def test_persistent_server_failure_aborts_download_after_retries(self):
+        calls = []
+
+        class ServerErrorResponse:
+            status_code = 503
+            headers = {"Retry-After": "0"}
+
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                calls.append(True)
+                raise requests.HTTPError("server unavailable", response=ServerErrorResponse())
+
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "fixture.bin"
+            with self.assertRaises(DownloadNetworkError):
+                download_file(
+                    FakeSession(),
+                    "https://example.test/fixture.bin",
+                    destination,
+                    expected_size=3
+                )
+        self.assertEqual(len(calls), 4)
 
     def test_cancel_preserves_partial_file_and_raises(self):
         control = DownloadControl()
