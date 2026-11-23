@@ -84,7 +84,8 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 .description{white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
 </style></head><body>
 <header><div class="actions"><a class="back" href="/downloads/index.html">← Back to Library</a>
-<button type="button" onclick="openFolder(this)">Open LoRA Folder</button></div>
+<button type="button" onclick="openFolder(this)">Open LoRA Folder</button>
+<button type="button" onclick="openCheckpointFolder(this)" __CHECKPOINT_DISABLED__>Open Safetensors Folder</button></div>
 <h1>__TITLE__</h1><div class="muted">Created by __CREATOR__ · Externally registered (files remain in original location)</div></header>
 <main>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
@@ -99,8 +100,16 @@ async function openFolder(button){
  button.textContent="Folder Opened";
  }catch(error){alert(error.message);button.textContent=old;}finally{button.disabled=false;}
 }
+async function openCheckpointFolder(button){
+ const old=button.textContent;button.disabled=true;button.textContent="Opening...";
+ try{const response=await fetch("/open-folder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entry_id:__ENTRY_ID__,target:"checkpoints"})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not open the safetensors folder.");
+ button.textContent="Folder Opened";
+ }catch(error){alert(error.message);button.textContent=old;}finally{button.disabled=false;}
+}
 </script></body></html>"""
-    page = (page.replace("__TITLE__", html.escape(model_name))
+    page = (page.replace("__CHECKPOINT_DISABLED__", "" if checkpoint_cards else "disabled")
+        .replace("__TITLE__", html.escape(model_name))
         .replace("__CREATOR__", html.escape(str(creator_name)))
         .replace("__FILES__", "".join(checkpoint_cards) or "<li>No checkpoint files found.</li>")
         .replace("__IMAGES__", "".join(image_cards) or '<span class="muted">No local images found.</span>')

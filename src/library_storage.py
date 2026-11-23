@@ -442,6 +442,145 @@ def resolve_entry_storage_path(entry, managed_root):
     return (Path(managed_root) / candidate).resolve(strict=False)
 
 
+def reconcile_missing_managed_entries(library, managed_roots):
+    """Reconnect missing managed entries to uniquely matching Civitai archives.
+
+    Civitai model IDs are used as the stable identity. External entries are
+    deliberately excluded, and ambiguous matches are left untouched.
+    """
+    roots = []
+    for value in managed_roots or []:
+        try:
+            root = Path(value).expanduser().resolve(strict=False)
+        except (TypeError, OSError):
+            continue
+        if root not in roots and root.is_dir():
+            roots.append(root)
+
+    if not roots:
+        return 0
+
+    locations_by_model_id = {}
+    for root in roots:
+        for current, directories, filenames in os.walk(root):
+            directories[:] = sorted(
+                (name for name in directories
+                 if name.casefold() not in IGNORED_DIRECTORY_NAMES
+                 and not name.startswith(".")),
+                key=str.casefold
+            )
+            if "Metadata.json" not in filenames:
+                continue
+            try:
+                metadata = json.loads((Path(current) / "Metadata.json").read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                directories[:] = []
+                continue
+            model_id = metadata.get("id") if isinstance(metadata, dict) else None
+            if model_id is not None and str(model_id).strip():
+                locations_by_model_id.setdefault(str(model_id).strip(), []).append(
+                    (root, Path(current).resolve(strict=False))
+                )
+            # Metadata.json marks an archive root; don't treat its versions as separate models.
+            directories[:] = []
+
+    repaired = 0
+    for franchise in library.get("anime", []):
+        for entry in franchise.get("characters", []):
+            if entry.get("storage_type") == "external":
+                continue
+            try:
+                current_path = resolve_entry_storage_path(entry, roots[0])
+            except (OSError, ValueError):
+                current_path = None
+            if current_path is not None and current_path.is_dir():
+                continue
+
+            metadata = entry.get("metadata")
+            metadata = metadata if isinstance(metadata, dict) else {}
+            model_id = entry.get("civitai_model_id") or metadata.get("id")
+            if model_id is None:
+                continue
+
+            selected = None
+            for root in roots:
+                matches = [path for candidate_root, path in locations_by_model_id.get(str(model_id).strip(), [])
+                           if candidate_root == root]
+                unique_matches = sorted(set(matches), key=lambda item: str(item).casefold())
+                if len(unique_matches) == 1:
+                    selected = (root, unique_matches[0])
+                    break
+                if len(unique_matches) > 1:
+                    selected = None
+                    break
+            if selected is None:
+                continue
+
+            root, target = selected
+            try:
+                relative = target.relative_to(root)
+            except ValueError:
+                continue
+            entry["storage_path"] = str(target)
+            entry["folder"] = relative.as_posix()
+            entry["storage_type"] = "managed"
+
+            stored = entry.get("checkpoint_files")
+            valid_stored = []
+            if isinstance(stored, list):
+                for value in stored:
+                    if not isinstance(value, str):
+                        continue
+                    candidate = Path(value)
+                    if not candidate.is_absolute():
+                        candidate = target / candidate
+                    try:
+                        candidate.resolve(strict=True).relative_to(target)
+                    except (OSError, ValueError):
+                        continue
+                    if candidate.is_file() and candidate.suffix.casefold() in CHECKPOINT_EXTENSIONS:
+                        valid_stored.append(value)
+            if not valid_stored:
+                discovered = sorted(
+                    (path for path in target.rglob("*")
+                     if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS),
+                    key=lambda item: str(item).casefold()
+                )
+                entry["checkpoint_files"] = [path.relative_to(target).as_posix() for path in discovered]
+            else:
+                entry["checkpoint_files"] = valid_stored
+            repaired += 1
+    return repaired
+
+
+def checkpoint_folder_for_entry(entry, managed_root, version_id=None):
+    """Return the directory containing a model's .safetensors checkpoint(s)."""
+    files = []
+    for path in checkpoint_paths_for_entry(entry, managed_root):
+        try:
+            resolved = Path(path).resolve(strict=True)
+        except OSError:
+            continue
+        if not resolved.is_file() or resolved.suffix.casefold() != ".safetensors":
+            continue
+        if version_id is not None and not any(f"[{version_id}]" in part for part in resolved.parts):
+            continue
+        files.append(resolved)
+    if not files:
+        if version_id is not None:
+            raise ValueError(f"No .safetensors files were found for version {version_id}.")
+        raise ValueError("No existing .safetensors files were found for this LoRA.")
+    parents = sorted({path.parent for path in files}, key=lambda item: str(item).casefold())
+    if len(parents) == 1:
+        return parents[0]
+    try:
+        common = Path(os.path.commonpath([str(parent) for parent in parents]))
+    except ValueError:
+        common = resolve_entry_storage_path(entry, managed_root)
+    if not common.is_dir():
+        common = resolve_entry_storage_path(entry, managed_root)
+    return common
+
 def migrate_library_index(old_path, new_path):
     """Copy the legacy library index once; never overwrite an existing new index."""
     old_path = Path(old_path)

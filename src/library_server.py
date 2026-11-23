@@ -33,7 +33,8 @@ from library_storage import (
     configured_download_directory, canonical_library_file,
     migrate_library_index, resolve_entry_storage_path, canonical_path,
     scan_import_folder, find_import_duplicates, checkpoint_paths_for_entry,
-    find_civitai_asset_duplicates
+    find_civitai_asset_duplicates, reconcile_missing_managed_entries,
+    checkpoint_folder_for_entry
 )
 from external_model_page import generate_external_model_page
 
@@ -92,6 +93,23 @@ def initialize_data():
 
     # Keep the legacy library structure while adding a unified local catalog.
     current_library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    reconciliation_roots = [DOWNLOADS]
+    for configured_root in current_settings.get("managed_download_directories", []):
+        try:
+            candidate_root = Path(configured_root).expanduser().resolve(strict=False)
+            if candidate_root not in reconciliation_roots:
+                reconciliation_roots.append(candidate_root)
+        except (TypeError, OSError):
+            continue
+    repaired_entries = reconcile_missing_managed_entries(
+        current_library, reconciliation_roots
+    )
+    if repaired_entries:
+        LIBRARY_PATH.write_text(
+            json.dumps(current_library, ensure_ascii=False, indent=2),
+            encoding="utf-8"
+        )
+        safe_print(f"Reconnected {repaired_entries} managed LoRA folder(s).")
     legacy_names = [
         item.get("name") for item in current_library.get("anime", [])
         if isinstance(item, dict) and isinstance(item.get("name"), str)
@@ -765,24 +783,46 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
             except (OSError, json.JSONDecodeError):
                 metadata = {}
 
-        entry = {
-            "id": entry_id,
-            "name": candidate["name"],
-            "folder": "external:" + entry_id,
-            "storage_type": "external",
-            "storage_path": str(storage_root),
-            "checkpoint_files": candidate["checkpoint_files"],
-            "civitai_model_id": metadata.get("id"),
-            "metadata": {
-                "name": metadata.get("name", candidate["name"]),
-                "description": metadata.get("description", ""),
-                "creator": metadata.get("creator", {}),
-                "baseModels": metadata.get("baseModels", [])
+        try:
+            relative_storage = storage_root.relative_to(DOWNLOADS.resolve(strict=False))
+            is_managed_archive = (
+                (storage_root / "Metadata.json").is_file()
+                and (storage_root / "ArchiveIndex.json").is_file()
+            )
+        except ValueError:
+            relative_storage = None
+            is_managed_archive = False
+
+        if is_managed_archive and relative_storage is not None:
+            entry = {
+                "id": entry_id,
+                "name": candidate["name"],
+                "folder": relative_storage.as_posix(),
+                "storage_type": "managed",
+                "storage_path": str(storage_root),
+                "checkpoint_files": candidate["checkpoint_files"],
+                "civitai_model_id": metadata.get("id")
             }
-        }
+            generate_offline_site(storage_root, entry_id=entry_id)
+        else:
+            entry = {
+                "id": entry_id,
+                "name": candidate["name"],
+                "folder": "external:" + entry_id,
+                "storage_type": "external",
+                "storage_path": str(storage_root),
+                "checkpoint_files": candidate["checkpoint_files"],
+                "civitai_model_id": metadata.get("id"),
+                "metadata": {
+                    "name": metadata.get("name", candidate["name"]),
+                    "description": metadata.get("description", ""),
+                    "creator": metadata.get("creator", {}),
+                    "baseModels": metadata.get("baseModels", [])
+                }
+            }
+            page_path = PAGE_CACHE_PATH / entry_id / "index.html"
+            generate_external_model_page(entry, page_path)
         anime_entry.setdefault("characters", []).append(entry)
-        page_path = PAGE_CACHE_PATH / entry_id / "index.html"
-        generate_external_model_page(entry, page_path)
         imported.append(entry["name"])
 
     LIBRARY_PATH.write_text(
@@ -1208,23 +1248,27 @@ def validate_archive_folder(folder_name):
         raise ValueError("Archive index is missing.")
     return target
 
-def open_archive_folder(folder_name="", entry_id=None):
-    """Open a managed archive or an externally registered model folder."""
-    if entry_id:
-        entry = _find_library_entry(entry_id)
-        if entry is not None:
-            target = resolve_entry_storage_path(entry, DOWNLOADS)
-            if not target.is_dir():
-                target = target.parent
-        else:
-            # A managed archive can remain after its library entry is removed.
-            target = validate_archive_folder(folder_name)
+def open_archive_folder(folder_name="", entry_id=None, target_kind="model", version_id=None):
+    """Open a model archive or the directory containing its safetensors."""
+    entry = _find_library_entry(entry_id) if entry_id else None
+
+    if target_kind == "checkpoints":
+        if entry is None:
+            target_root = validate_archive_folder(folder_name)
+            entry = {"storage_path": str(target_root)}
+        target = checkpoint_folder_for_entry(entry, DOWNLOADS, version_id)
+    elif entry is not None:
+        target = resolve_entry_storage_path(entry, DOWNLOADS)
+        if not target.is_dir():
+            target = target.parent
+    elif entry_id:
+        target = validate_archive_folder(folder_name)
     else:
         matches = []
         entries = _library_entries() if LIBRARY_PATH.is_file() else []
-        for entry in entries:
+        for candidate_entry in entries:
             try:
-                candidate = resolve_entry_storage_path(entry, DOWNLOADS)
+                candidate = resolve_entry_storage_path(candidate_entry, DOWNLOADS)
                 if candidate.name.casefold() == str(folder_name).casefold():
                     matches.append(candidate)
             except (OSError, ValueError):
@@ -1236,11 +1280,12 @@ def open_archive_folder(folder_name="", entry_id=None):
         else:
             target = validate_archive_folder(folder_name)
 
+    if not target.is_dir():
+        raise ValueError("The requested folder is not available.")
     if not hasattr(os, "startfile"):
         raise RuntimeError("Opening model folders is supported on Windows.")
-
     os.startfile(str(target))
-    return {"success": True}
+    return {"success": True, "path": str(target)}
 
 
 def restore_character(folder_name, anime_name):
@@ -1529,7 +1574,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
             if route == "/open-folder":
                 result = open_archive_folder(
-                    data.get("folder", ""), data.get("entry_id")
+                    data.get("folder", ""), data.get("entry_id"),
+                    data.get("target", "model"), data.get("version_id")
                 )
             elif route == "/scan-import":
                 result = scan_external_models(data.get("folder", ""))

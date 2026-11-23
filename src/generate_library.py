@@ -5,6 +5,7 @@ from urllib.parse import quote
 from html import escape
 from app_paths import resolve_data_root
 from franchise_catalog import load_catalog
+from console_output import safe_print
 
 PROJECT_ROOT = Path(
     os.environ.get(
@@ -163,7 +164,7 @@ def generate():
             versions_folder = folder / "Versions"
 
             if not index_page.exists() and character.get("storage_type") != "external":
-                print(f"WARNING: Missing index.html: {folder}")
+                safe_print(f"WARNING: Missing index.html: {folder}")
                 continue
 
             checkpoints, artist, metadata = get_model_info(folder, character)
@@ -658,7 +659,7 @@ footer {
           <h2 class="overview-heading">Import existing LoRAs</h2>
           <p class="panel-description">Register existing model folders without copying, moving, renaming or modifying their source files. Enter a local folder path and scan it first.</p>
           <section class="panel">
-            <div class="storage-row"><input id="import-folder" type="text" placeholder="C:\\Models\\My LoRAs"><button class="restore-button" id="browse-import-button" type="button">Browse</button><button class="restore-button" id="scan-import-button" type="button">Scan Folder</button></div>
+            <div class="storage-row"><input id="import-folder" type="text" value="{escape(str(ROOT), quote=True)}" placeholder="C:\\Models\\My LoRAs"><button class="restore-button" id="browse-import-button" type="button">Browse</button><button class="restore-button" id="scan-download-button" type="button" data-folder="{escape(str(ROOT), quote=True)}">Scan Download Folder</button><button class="restore-button" id="scan-import-button" type="button">Scan Folder</button></div>
             <div class="status" id="import-status">Folder scanning is local. Root-level loose checkpoints become individual entries; checkpoint files grouped inside a child model folder become one entry.</div>
             <div id="import-candidates" style="display:grid;gap:8px;margin-top:12px"></div>
             <div class="import-footer" id="import-footer" hidden>
@@ -885,6 +886,8 @@ let importCandidates=[];
 const importFolder=document.getElementById("import-folder"),importStatus=document.getElementById("import-status");
 const importList=document.getElementById("import-candidates"),importFooter=document.getElementById("import-footer");
 const scanImportButton=document.getElementById("scan-import-button"),importSelectedButton=document.getElementById("import-selected-button");
+const scanDownloadButton=document.getElementById("scan-download-button");
+scanDownloadButton.addEventListener("click",()=>{importFolder.value=scanDownloadButton.dataset.folder||importFolder.value;scanImportButton.click();});
 function formatBytes(bytes){if(bytes<1024)return bytes+" B";const units=["KB","MB","GB","TB"];let value=bytes/1024,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return value.toFixed(1)+" "+units[index];}
 scanImportButton.addEventListener("click",async()=>{
  const folder=importFolder.value.trim();if(!folder)return;

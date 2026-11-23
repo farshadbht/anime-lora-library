@@ -291,6 +291,17 @@ header {{
     background: #41988d;
 }}
 
+.open-checkpoint-button {{
+    padding: 9px 15px;
+    background: #49316b;
+    color: white;
+    border: 0;
+    border-radius: 7px;
+    font-size: 13px;
+    cursor: pointer;
+}}
+.open-checkpoint-button:hover {{ background: #68449a; }}
+
 h1 {{
     margin: 0 0 15px;
     font-size: 28px;
@@ -509,6 +520,8 @@ footer {{
         <a class="back-button" href="/downloads/index.html">&#8592; Back to Library</a>
         <button class="open-folder-button" type="button"
                 onclick="openModelFolder(this)">Open LoRA Folder</button>
+        <button class="open-checkpoint-button" type="button"
+                onclick="openCheckpointFolder(this)">Open Safetensors Folder</button>
     </div>
 
     <h1>{html.escape(model_name)}</h1>
@@ -589,6 +602,36 @@ async function openModelFolder(button) {{
         button.textContent = "Folder Opened";
     }} catch (error) {{
         alert(error.message || "Could not open the model folder.");
+        button.textContent = originalText;
+    }} finally {{
+        button.disabled = false;
+    }}
+}}
+
+async function openCheckpointFolder(button) {{
+    const originalText = button.textContent;
+    const selector = document.getElementById("versionSelector");
+    const versionId = selector ? selector.value : null;
+    button.disabled = true;
+    button.textContent = "Opening...";
+    try {{
+        const response = await fetch("/open-folder", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{
+                folder: MODEL_FOLDER,
+                entry_id: MODEL_ENTRY_ID,
+                target: "checkpoints",
+                version_id: versionId
+            }})
+        }});
+        const result = await response.json();
+        if (!response.ok || !result.success) {{
+            throw new Error(result.error || "Could not open the safetensors folder.");
+        }}
+        button.textContent = "Folder Opened";
+    }} catch (error) {{
+        alert(error.message || "Could not open the safetensors folder.");
         button.textContent = originalText;
     }} finally {{
         button.disabled = false;
