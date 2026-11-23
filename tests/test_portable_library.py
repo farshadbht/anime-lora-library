@@ -47,6 +47,32 @@ class PortableLibraryTests(unittest.TestCase):
             self.assertEqual(entry["storage_type"], "managed")
             self.assertTrue((Path(entry["storage_path"]) / entry["checkpoint_files"][0]).is_file())
 
+    def test_recovery_ignores_stale_empty_folder_when_model_moved(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "downloads"
+            root.mkdir()
+            archive, _ = self._make_archive(root)
+            stale_folder = root / "Old Folder"
+            stale_folder.mkdir()
+            entry = {
+                "id": "entry-stale-folder",
+                "folder": "Old Folder",
+                "storage_type": "managed",
+                "storage_path": str(stale_folder),
+                "civitai_model_id": 123,
+                "checkpoint_files": ["missing.safetensors"]
+            }
+            library = {"anime": [{"name": "Example", "characters": [entry]}]}
+
+            repaired = reconcile_missing_managed_entries(library, [root])
+
+            self.assertEqual(repaired, 1)
+            self.assertEqual(Path(entry["storage_path"]), archive.resolve())
+            self.assertEqual(entry["folder"], "Renamed Archive Folder")
+            self.assertTrue(
+                (Path(entry["storage_path"]) / entry["checkpoint_files"][0]).is_file()
+            )
+
     def test_does_not_rewrite_external_entries(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "downloads"
