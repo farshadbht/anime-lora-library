@@ -919,7 +919,7 @@ scanImportButton.addEventListener("click",async()=>{
   const detail=document.createElement("small");detail.textContent=folder.reason||"No usable checkpoint files were found.";
   main.append(title,detail);item.appendChild(main);importList.appendChild(item);
  });
- importFooter.hidden=importCandidates.length===0;
+ importFooter.hidden=!importCandidates.some(candidate=>!candidate.is_duplicate);
  }catch(error){importStatus.textContent="ERROR: "+error.message;importCandidates=[];}finally{scanImportButton.disabled=false;}
 });
 importSelectedButton.addEventListener("click",async()=>{
