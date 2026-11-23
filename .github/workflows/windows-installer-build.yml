@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/portable-library-bulk-import
+      - feature/chrome-bookmark-bulk-import
     paths:
       - ".github/workflows/windows-installer-build.yml"
       - "installer/**"
