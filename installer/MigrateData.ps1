@@ -28,7 +28,7 @@ function Test-PathWithin {
         [string]$ChildPath
     )
 
-    $prefix = $ParentPath.TrimEnd('\', '/') + '\'
+    $prefix = $ParentPath.TrimEnd([char[]]@('\', '/')) + '\'
     return $ChildPath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
@@ -100,7 +100,7 @@ foreach ($folder in @("config", "downloads", "logs")) {
     $skipped = 0
 
     Get-ChildItem -LiteralPath $source -Force -Recurse | ForEach-Object {
-        $relative = $_.FullName.Substring($source.Length).TrimStart('\', '/')
+        $relative = $_.FullName.Substring($source.Length).TrimStart([char[]]@('\', '/'))
         $destination = Join-Path $target $relative
 
         if ($_.PSIsContainer) {
@@ -123,10 +123,10 @@ foreach ($folder in @("config", "downloads", "logs")) {
 
 # Library entries and settings can contain absolute paths rooted in the old install folder.
 # Rewrite only references to that old root; external model folders remain untouched.
-$SourceJsonPath = $SourceRoot.TrimEnd('\', '/').Replace('\', '\\') + '\\'
-$TargetJsonPath = $TargetRoot.TrimEnd('\', '/').Replace('\', '\\') + '\\'
-$SourceForwardPath = $SourceRoot.TrimEnd('\', '/') + '/'
-$TargetForwardPath = $TargetRoot.TrimEnd('\', '/') + '/'
+$SourceJsonPath = $SourceRoot.TrimEnd([char[]]@('\', '/')).Replace('\', '\\') + '\\'
+$TargetJsonPath = $TargetRoot.TrimEnd([char[]]@('\', '/')).Replace('\', '\\') + '\\'
+$SourceForwardPath = $SourceRoot.TrimEnd([char[]]@('\', '/')) + '/'
+$TargetForwardPath = $TargetRoot.TrimEnd([char[]]@('\', '/')) + '/'
 $Utf8NoBom = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
 
 foreach ($relativeFile in @("config\settings.json", "config\library.json")) {
