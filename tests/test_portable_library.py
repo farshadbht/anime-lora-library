@@ -233,8 +233,9 @@ class PortableLibraryTests(unittest.TestCase):
 
             self.assertEqual(result["candidate_count"], 1)
             self.assertEqual(result["candidates"][0]["group_kind"], "civitai_archive")
-            self.assertEqual(result["invalid_count"], 1)
-            self.assertIn("metadata is missing or invalid", result["invalid_folders"][0]["reason"])
+            self.assertEqual(result["invalid_count"], 0)
+            self.assertEqual(result["warning_count"], 1)
+            self.assertIn("metadata is missing or invalid", result["warnings"][0]["reason"])
 
     def test_scanner_reports_recognized_metadata_without_checkpoints(self):
         with tempfile.TemporaryDirectory() as temporary:
