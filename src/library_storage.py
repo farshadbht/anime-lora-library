@@ -28,6 +28,22 @@ def sha256_file(path, chunk_size=1024 * 1024):
     return digest.hexdigest()
 
 
+def read_model_metadata(directory):
+    """Read the first valid recognized model metadata file in a folder."""
+    root = Path(directory)
+    for filename in ("Metadata.json", "ModelInfo.json", "model_info.json"):
+        path = root / filename
+        if not path.is_file():
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if isinstance(payload, dict):
+            return payload
+    return {}
+
+
 def _is_version_directory(name):
     return bool(re.match(
         r"^(?:v(?:ersion)?[\s._-]*\d+|version[\s._-]*.+|epoch[\s._-]*\d+|checkpoint[\s._-]*\d+)$",
@@ -323,15 +339,13 @@ def _entry_model_id(entry, managed_root):
     folder = Path(storage) if storage else Path(entry.get("folder", ""))
     if not folder.is_absolute():
         folder = Path(managed_root) / folder
-    metadata_path = folder / "Metadata.json"
-    if metadata_path.is_file():
-        try:
-            payload = json.loads(metadata_path.read_text(encoding="utf-8"))
-            value = payload.get("id") if isinstance(payload, dict) else None
-            return str(value) if value is not None else None
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            return None
-    return None
+    payload = read_model_metadata(folder)
+    value = (
+        payload.get("id")
+        or payload.get("modelId")
+        or payload.get("model_id")
+    )
+    return str(value) if value is not None else None
 
 
 def find_import_duplicates(candidates, library, managed_root):
@@ -415,14 +429,12 @@ def find_import_duplicates(candidates, library, managed_root):
                     except OSError:
                         continue
 
-        metadata_path = Path(candidate["storage_path"]) / "Metadata.json"
-        model_id = None
-        if metadata_path.is_file():
-            try:
-                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                model_id = metadata.get("id") if isinstance(metadata, dict) else None
-            except (OSError, UnicodeError, json.JSONDecodeError):
-                pass
+        metadata = read_model_metadata(candidate["storage_path"])
+        model_id = (
+            metadata.get("id")
+            or metadata.get("modelId")
+            or metadata.get("model_id")
+        )
         model_id = str(model_id) if model_id is not None else None
 
         if model_id and model_id in existing_model_ids:
