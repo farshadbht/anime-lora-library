@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -65,10 +66,12 @@ def get_image_filename(url, index):
     return f"image_{index:03d}{extension}"
 
 
-def _sha256_file(path):
+def _sha256_file(path, download_control=None):
     digest = hashlib.sha256()
     with Path(path).open("rb") as file:
         for chunk in iter(lambda: file.read(CHUNK_SIZE), b""):
+            if download_control:
+                download_control.checkpoint()
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -83,14 +86,14 @@ def _expected_hash(hashes):
     return None
 
 
-def _existing_file_matches(path, expected_size=None, expected_sha256=None):
+def _existing_file_matches(path, expected_size=None, expected_sha256=None, download_control=None):
     path = Path(path)
     if not path.is_file():
         return False
     if expected_size is not None and path.stat().st_size != expected_size:
         return False
     if expected_sha256:
-        return _sha256_file(path).casefold() == expected_sha256.casefold()
+        return _sha256_file(path, download_control).casefold() == expected_sha256.casefold()
     return True
 
 
@@ -119,7 +122,7 @@ def download_file(
 
     checkpoint()
     if destination.exists():
-        if _existing_file_matches(destination, expected_size, expected_sha256):
+        if _existing_file_matches(destination, expected_size, expected_sha256, download_control):
             _safe_print(f"Already present; available validation checks passed: {destination.name}")
             if progress_callback:
                 existing_size = destination.stat().st_size
@@ -146,13 +149,27 @@ def download_file(
             existing_size = 0
 
         if existing_size and expected_size is not None and existing_size == expected_size:
-            if _existing_file_matches(partial, expected_size, expected_sha256):
+            if _existing_file_matches(partial, expected_size, expected_sha256, download_control):
                 checkpoint()
                 partial.replace(destination)
                 _safe_print(f"Recovered completed partial download: {destination.name}")
                 return (destination, True) if return_status else destination
             partial.unlink()
             existing_size = 0
+
+        if expected_size is not None:
+            remaining_bytes = max(0, expected_size - existing_size)
+            try:
+                free_bytes = shutil.disk_usage(destination.parent).free
+            except OSError as error:
+                raise OSError(f"Could not check free disk space for {destination.parent}: {error}") from error
+            safety_margin = min(16 * 1024 * 1024, max(1024 * 1024, int(remaining_bytes * 0.01)))
+            if free_bytes < remaining_bytes + safety_margin:
+                raise OSError(
+                    f"Not enough free disk space for {destination.name}. "
+                    f"Need about {remaining_bytes / (1024 ** 3):.2f} GB plus a safety margin; "
+                    f"only {free_bytes / (1024 ** 3):.2f} GB is available."
+                )
 
         headers = {"Range": f"bytes={existing_size}-"} if existing_size else {}
         paused_mid_response = False
@@ -167,7 +184,7 @@ def download_file(
                         reported_total is not None
                         and reported_total == existing_size
                         and (expected_size is None or reported_total == expected_size)
-                        and _existing_file_matches(partial, expected_size, expected_sha256)
+                        and _existing_file_matches(partial, expected_size, expected_sha256, download_control)
                     ):
                         checkpoint()
                         partial.replace(destination)
@@ -301,7 +318,7 @@ def download_file(
             "The partial file was retained for a possible retry."
         )
     if expected_sha256:
-        actual_hash = _sha256_file(partial)
+        actual_hash = _sha256_file(partial, download_control)
         if actual_hash.casefold() != expected_sha256.casefold():
             partial.unlink(missing_ok=True)
             raise IOError(
