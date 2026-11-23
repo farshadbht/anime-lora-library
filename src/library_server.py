@@ -789,6 +789,9 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
         if candidate["candidate_key"] in duplicates
     ]
     if len(skipped) == len(candidates):
+        # Keep the library's generated index synchronized without creating
+        # an empty franchise or rewriting the library data.
+        generate()
         return {
             "success": True,
             "imported": [],
