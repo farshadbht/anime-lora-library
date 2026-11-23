@@ -1,5 +1,3 @@
-from html import escape
-
 def render_bulk_import_page():
     """Render the Chrome bookmarks importer. Browser-side parsing keeps Unicode intact."""
     return r'''<!doctype html>
@@ -42,7 +40,7 @@ th{color:#c9a7ff;font-size:12px}td input{width:100%}.small{font-size:11px;color:
 </section>
 </main>
 <script>
-const $=id=>document.getElementById(id);let entries=[];
+const $=id=>document.getElementById(id);let entries=[];let seenLinks=new Set();let duplicateCount=0;
 function hasLatin(s){return /[A-Za-z]/.test(s||'')}
 function preferEnglish(text){
   let s=String(text||'').trim().replace(/^#+\s*/,'');
@@ -70,12 +68,14 @@ function parseTitle(title,category){
 }
 function addEntry(url,title,category){
   if(!/^https:\/\/(www\.)?civitai\.(com|red)\/models\/\d+/i.test(url))return;
+  const parsedUrl=new URL(url);const modelVersion=parsedUrl.searchParams.get('modelVersionId')||'';const key=parsedUrl.pathname.toLowerCase()+'?modelVersionId='+modelVersion;
+  if(seenLinks.has(key)){duplicateCount++;return;}seenLinks.add(key);
   const isUrlTitle=!title||/^https?:\/\//i.test(title.trim());
   const parsed=parseTitle(isUrlTitle?'':title,category);
   entries.push({url,title:title||url,character:isUrlTitle?'':parsed.character,alternate:parsed.alternate,tag:parsed.tag,category:category||'Uncategorized',selected:true,status:'Ready',jobId:null});
 }
 function parseBookmarks(html){
-  const doc=new DOMParser().parseFromString(html,'text/html');entries=[];
+  const doc=new DOMParser().parseFromString(html,'text/html');entries=[];seenLinks=new Set();duplicateCount=0;
   function walk(dl,folder){
     for(const dt of [...dl.children]){
       if(dt.tagName!=='DT')continue;
@@ -90,7 +90,7 @@ function parseBookmarks(html){
   render();
 }
 function parsePasted(){
-  entries=[];const lines=$('paste').value.split(/\r?\n/);
+  entries=[];seenLinks=new Set();duplicateCount=0;const lines=$('paste').value.split(/\r?\n/);
   for(const line of lines){const match=line.match(/https:\/\/(?:www\.)?civitai\.(?:com|red)\/models\/\d+(?:\?[^\s]*)?/i);if(match)addEntry(match[0],match[0],'Uncategorized');}
   render();
 }
@@ -109,7 +109,7 @@ function render(){
     tr.querySelector('.pick').checked=e.selected;
     tr.dataset.index=i;$('rows').appendChild(tr);
   });
-  $('count').textContent=entries.length+' bookmark(s) found';
+  $('count').textContent=entries.length+' bookmark(s) found'+(duplicateCount?' · '+duplicateCount+' duplicate(s) ignored':'');
 }
 $('parse-file').onclick=async()=>{
  const f=$('file').files[0];if(!f){$('status').textContent='Choose the Chrome bookmarks HTML file first.';return;}
@@ -117,7 +117,7 @@ $('parse-file').onclick=async()=>{
  catch(e){$('status').textContent='Could not read bookmarks: '+e.message;}
 };
 $('parse-links').onclick=()=>{parsePasted();$('status').textContent=entries.length+' Civitai link(s) found.'};
-$('clear').onclick=()=>{entries=[];$('rows').innerHTML='';$('preview').hidden=true;$('status').textContent='';$('paste').value='';$('file').value=''};
+$('clear').onclick=()=>{entries=[];seenLinks=new Set();duplicateCount=0;$('rows').innerHTML='';$('preview').hidden=true;$('status').textContent='';$('paste').value='';$('file').value=''};
 $('all').onchange=()=>document.querySelectorAll('.pick').forEach(x=>x.checked=$('all').checked);
 async function refreshJobs(){
  let active=false;
