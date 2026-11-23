@@ -202,12 +202,12 @@ class DownloadJobManager:
                 control.resume()
                 future = self._futures.get(job_id)
                 if future is None or future.cancelled():
-                    self._submit_locked(job_id)
                     job.update({
                         "status": "queued",
                         "stage": "queued",
                         "message": "Resumed and waiting for the download worker..."
                     })
+                    self._submit_locked(job_id)
                 else:
                     job.update({
                         "status": "running",
