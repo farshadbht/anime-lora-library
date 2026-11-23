@@ -1,0 +1,60 @@
+"""Cooperative pause/cancel signals shared by all download operations."""
+from threading import Condition
+
+
+class DownloadCancelled(Exception):
+    """Raised when a user cancels a download."""
+
+
+class DownloadControl:
+    """Thread-safe control for a single download job."""
+
+    def __init__(self):
+        self._condition = Condition()
+        self._paused = False
+        self._cancelled = False
+
+    @property
+    def pause_requested(self):
+        with self._condition:
+            return self._paused and not self._cancelled
+
+    @property
+    def cancelled(self):
+        with self._condition:
+            return self._cancelled
+
+    def pause(self):
+        with self._condition:
+            if self._cancelled:
+                return False
+            self._paused = True
+            self._condition.notify_all()
+            return True
+
+    def resume(self):
+        with self._condition:
+            if self._cancelled:
+                return False
+            self._paused = False
+            self._condition.notify_all()
+            return True
+
+    def cancel(self):
+        with self._condition:
+            self._cancelled = True
+            self._paused = False
+            self._condition.notify_all()
+
+    def checkpoint(self):
+        """Wait while paused and raise promptly when cancellation is requested."""
+        with self._condition:
+            while self._paused and not self._cancelled:
+                self._condition.wait()
+            if self._cancelled:
+                raise DownloadCancelled("Download cancelled by user.")
+
+    def raise_if_cancelled(self):
+        with self._condition:
+            if self._cancelled:
+                raise DownloadCancelled("Download cancelled by user.")
