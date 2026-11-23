@@ -25,6 +25,20 @@ class DownloadControl:
         with self._condition:
             return self._cancelled
 
+    @property
+    def sealed(self):
+        with self._condition:
+            return self._sealed
+
+    def seal(self):
+        """Make the final library-registration phase non-interruptible."""
+        with self._condition:
+            if self._cancelled:
+                raise DownloadCancelled("Download cancelled by user.")
+            self._sealed = True
+            self._paused = False
+            self._condition.notify_all()
+
     def pause(self):
         with self._condition:
             if self._cancelled or self._sealed:
