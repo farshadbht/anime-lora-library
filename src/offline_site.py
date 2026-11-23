@@ -10,7 +10,7 @@ def read_json(path):
         return json.load(file)
 
 
-def generate_offline_site(model_folder, entry_id=None):
+def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_url_prefix=None):
     root = Path(model_folder)
 
     model = read_json(root / "Metadata.json")
@@ -124,7 +124,13 @@ def generate_offline_site(model_folder, entry_id=None):
                 for key, value in details.items()
             )
 
-            image_url = image_path.relative_to(root).as_posix()
+            image_relative = image_path.relative_to(root)
+            if asset_url_prefix and entry_id:
+                image_url = asset_url_prefix.rstrip("/") + "/" + "/".join(
+                    quote(part, safe="") for part in image_relative.parts
+                )
+            else:
+                image_url = image_relative.as_posix()
 
             image_cards.append(f"""
             <article class="image-card">
@@ -749,8 +755,9 @@ if (selector.options.length > 0) {{
 </html>
 """
 
-    output = root / "index.html"
+    output = Path(output_path) if output_path is not None else root / "index.html"
 
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(page, encoding="utf-8")
 
     return output
