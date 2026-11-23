@@ -119,7 +119,7 @@ $('parse-file').onclick=async()=>{
 $('parse-links').onclick=()=>{parsePasted();$('status').textContent=entries.length+' Civitai link(s) found.'};
 $('clear').onclick=()=>{entries=[];seenLinks=new Set();duplicateCount=0;$('rows').innerHTML='';$('preview').hidden=true;$('status').textContent='';$('paste').value='';$('file').value=''};
 $('all').onchange=()=>document.querySelectorAll('.pick').forEach(x=>x.checked=$('all').checked);
-async async function refreshJobs(){
+async function refreshJobs(){
  let active=false;
  for(const tr of [...$('rows').children]){
   const e=entries[Number(tr.dataset.index)];if(!e.jobId)continue;
