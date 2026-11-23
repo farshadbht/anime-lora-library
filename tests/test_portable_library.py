@@ -6,6 +6,7 @@ from pathlib import Path
 from src.library_storage import (
     checkpoint_folder_for_entry,
     reconcile_missing_managed_entries,
+    scan_import_folder,
 )
 
 
@@ -76,6 +77,76 @@ class PortableLibraryTests(unittest.TestCase):
             library = {"anime": [{"name": "Example", "characters": [entry]}]}
             self.assertEqual(reconcile_missing_managed_entries(library, [root]), 0)
             self.assertEqual(entry["storage_path"], str(old_path))
+
+    def test_recovery_refuses_same_model_id_in_different_managed_roots(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            first_root = Path(temporary) / "first"
+            second_root = Path(temporary) / "second"
+            first_root.mkdir()
+            second_root.mkdir()
+            first_archive, _ = self._make_archive(first_root)
+            second_archive, _ = self._make_archive(second_root)
+            entry = {
+                "id": "entry-duplicate",
+                "folder": "old-folder",
+                "storage_type": "managed",
+                "storage_path": str(Path(temporary) / "old-pc" / "archive"),
+                "civitai_model_id": 123,
+            }
+            library = {"anime": [{"name": "Example", "characters": [entry]}]}
+
+            repaired = reconcile_missing_managed_entries(
+                library, [first_root, second_root]
+            )
+
+            self.assertEqual(repaired, 0)
+            self.assertEqual(
+                entry["storage_path"],
+                str(Path(temporary) / "old-pc" / "archive")
+            )
+            self.assertTrue(first_archive.is_dir())
+            self.assertTrue(second_archive.is_dir())
+
+    def test_relative_legacy_folder_is_checked_against_every_managed_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            first_root = Path(temporary) / "first"
+            second_root = Path(temporary) / "second"
+            first_root.mkdir()
+            existing = second_root / "Legacy Folder"
+            existing.mkdir(parents=True)
+            entry = {
+                "id": "entry-relative",
+                "folder": "Legacy Folder",
+                "storage_type": "managed",
+                "civitai_model_id": 123,
+            }
+            library = {"anime": [{"name": "Example", "characters": [entry]}]}
+
+            repaired = reconcile_missing_managed_entries(
+                library, [first_root, second_root]
+            )
+
+            self.assertEqual(repaired, 0)
+            self.assertNotIn("storage_path", entry)
+            self.assertTrue(existing.is_dir())
+
+    def test_scanner_ignores_hidden_and_temporary_checkpoint_folders(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            visible = root / "Visible Model"
+            visible.mkdir()
+            (visible / "visible.safetensors").write_bytes(b"visible")
+            hidden = root / ".cache"
+            hidden.mkdir()
+            (hidden / "hidden.safetensors").write_bytes(b"hidden")
+            ignored = root / "temp"
+            ignored.mkdir()
+            (ignored / "temporary.safetensors").write_bytes(b"temporary")
+
+            result = scan_import_folder(root)
+
+            self.assertEqual(result["candidate_count"], 1)
+            self.assertEqual(result["candidates"][0]["name"], "Visible Model")
 
     def test_checkpoint_folder_resolves_selected_version(self):
         with tempfile.TemporaryDirectory() as temporary:
