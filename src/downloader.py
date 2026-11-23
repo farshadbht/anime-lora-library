@@ -157,6 +157,8 @@ def download_file(
             partial.unlink()
             existing_size = 0
 
+        if download_control:
+            download_control.checkpoint()
         if expected_size is not None:
             remaining_bytes = max(0, expected_size - existing_size)
             try:
@@ -266,6 +268,8 @@ def download_file(
                     file.flush()
     
         except requests.RequestException as error:
+            if download_control:
+                download_control.raise_if_cancelled()
             response = getattr(error, "response", None)
             status_code = getattr(response, "status_code", None)
             retryable = (
