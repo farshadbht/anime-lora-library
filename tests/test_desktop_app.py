@@ -12,6 +12,7 @@ with patch.dict(sys.modules, {"webview": SimpleNamespace()}):
 class DesktopServerDetectionTests(unittest.TestCase):
     def test_reuses_port_only_when_anime_library_api_responds(self):
         response = MagicMock()
+        response.__enter__.return_value = response
         response.status = 200
         response.read.return_value = json.dumps({
             "success": True,
@@ -23,6 +24,7 @@ class DesktopServerDetectionTests(unittest.TestCase):
 
     def test_does_not_treat_unrelated_http_service_as_library_server(self):
         response = MagicMock()
+        response.__enter__.return_value = response
         response.status = 200
         response.read.return_value = b'{"status":"ok"}'
 
@@ -35,6 +37,7 @@ class DesktopServerDetectionTests(unittest.TestCase):
 
     def test_returns_false_for_invalid_json(self):
         response = MagicMock()
+        response.__enter__.return_value = response
         response.status = 200
         response.read.return_value = b"not json"
 
