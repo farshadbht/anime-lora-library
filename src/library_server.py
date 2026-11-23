@@ -936,32 +936,41 @@ def library_health_check():
                     continue
 
                 external = entry.get("storage_type") == "external"
-                if external:
-                    entry_id = entry.get("id")
-                    page_path = PAGE_CACHE_PATH / str(entry_id) / "index.html"
-                    if not entry_id or not page_path.is_file():
-                        add_issue(entry, franchise, "missing_offline_page", page_path)
-                else:
+                if not external:
                     for filename, issue_name in (
                         ("Metadata.json", "missing_metadata"),
-                        ("ArchiveIndex.json", "missing_archive_index"),
-                        ("index.html", "missing_offline_page")
+                        ("ArchiveIndex.json", "missing_archive_index")
                     ):
                         required_path = root / filename
                         if not required_path.is_file():
                             add_issue(entry, franchise, issue_name, required_path)
                             continue
-                        if filename in ("Metadata.json", "ArchiveIndex.json"):
-                            try:
-                                payload = json.loads(required_path.read_text(encoding="utf-8"))
-                                if not isinstance(payload, dict):
-                                    raise ValueError("Expected a JSON object.")
-                            except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
-                                add_issue(
-                                    entry, franchise,
-                                    "invalid_metadata" if filename == "Metadata.json" else "invalid_archive_index",
-                                    required_path, error
-                                )
+                        try:
+                            payload = json.loads(required_path.read_text(encoding="utf-8"))
+                            if not isinstance(payload, dict):
+                                raise ValueError("Expected a JSON object.")
+                        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
+                            add_issue(
+                                entry, franchise,
+                                "invalid_metadata" if filename == "Metadata.json" else "invalid_archive_index",
+                                required_path, error
+                            )
+
+                entry_id = entry.get("id")
+                uses_page_cache = (
+                    external or (
+                        entry_id and (
+                            entry.get("page_cache") or entry.get("storage_path")
+                        )
+                    )
+                )
+                page_path = (
+                    PAGE_CACHE_PATH / str(entry_id) / "index.html"
+                    if uses_page_cache and entry_id
+                    else root / "index.html"
+                )
+                if not page_path.is_file():
+                    add_issue(entry, franchise, "missing_offline_page", page_path)
 
                 checkpoints = checkpoint_paths_for_entry(entry, DOWNLOADS)
                 if not checkpoints:
