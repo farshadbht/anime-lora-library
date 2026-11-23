@@ -437,6 +437,12 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
     # Generate the character's offline page with a stable library entry ID.
     library_entry_id = str(uuid.uuid4())
     character_page = generate_offline_site(root, entry_id=library_entry_id)
+    generate_offline_site(
+        root,
+        entry_id=library_entry_id,
+        output_path=PAGE_CACHE_PATH / library_entry_id / "index.html",
+        asset_url_prefix=f"/library-files/{library_entry_id}/"
+    )
 
     # Find or create the anime section.
     anime_entry = next(
@@ -464,6 +470,7 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
         "folder": relative_folder,
         "storage_type": "managed",
         "storage_path": str(root.resolve()),
+        "page_cache": True,
         "civitai_model_id": model_id,
         "checkpoint_files": [
             path.relative_to(root).as_posix()
