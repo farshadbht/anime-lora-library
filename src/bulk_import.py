@@ -143,7 +143,7 @@ function updateBatchSummary(){
   else if(j.status==='completed_with_errors')withErrors++;
   else if(j.status==='failed')failed++;
   else if(j.status==='cancelled')cancelled++;
-  else if(j.status==='paused')paused++;
+  else if(j.status==='paused'){paused++;activeFraction+=Number(j.asset_progress_percent||0)/100;}
   else if(j.status==='running'||j.status==='cancelling'){running++;activeFraction+=Number(j.asset_progress_percent||0)/100;current=j.asset_name||j.message||'Preparing download…';}
   else if(j.status==='queued')queued++;
  }
