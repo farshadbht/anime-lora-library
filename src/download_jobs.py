@@ -83,9 +83,9 @@ class DownloadJobManager:
             status = job.get("status")
             control = self._controls.get(job_id)
             sealed = bool(control and control.sealed)
-            job["can_pause"] = not sealed and status in {"queued", "running", "pausing"}
+            job["can_pause"] = not sealed and status in {"queued", "running"}
             job["can_resume"] = not sealed and status == "paused"
-            job["can_cancel"] = not sealed and status not in _TERMINAL_STATES
+            job["can_cancel"] = not sealed and status not in _TERMINAL_STATES and status != "cancelling"
             downloaded = job.get("downloaded_bytes")
             total = job.get("total_bytes")
             if isinstance(downloaded, (int, float)) and isinstance(total, (int, float)) and total > 0:
@@ -234,9 +234,10 @@ class DownloadJobManager:
                     })
             else:
                 raise ValueError("Unsupported download action.")
-            job["can_pause"] = job["status"] in {"queued", "running", "pausing"}
-            job["can_resume"] = job["status"] == "paused"
-            job["can_cancel"] = job["status"] not in _TERMINAL_STATES
+            sealed = control.sealed
+            job["can_pause"] = not sealed and job["status"] in {"queued", "running"}
+            job["can_resume"] = not sealed and job["status"] == "paused"
+            job["can_cancel"] = not sealed and job["status"] not in _TERMINAL_STATES and job["status"] != "cancelling"
             return deepcopy(job)
 
     def get(self, job_id):
