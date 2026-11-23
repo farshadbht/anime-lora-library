@@ -684,9 +684,8 @@ def reconcile_missing_managed_entries(library, managed_roots):
                 if isinstance(stored_path, str) and stored_path.strip()
                 else None
             )
-            if stored_candidate is not None and stored_candidate.is_absolute():
-                if has_managed_checkpoint(stored_candidate, entry):
-                    continue
+            if stored_candidate is not None and has_managed_checkpoint(stored_candidate, entry):
+                continue
 
             selected = None
             folder_value = entry.get("folder")
@@ -694,12 +693,11 @@ def reconcile_missing_managed_entries(library, managed_roots):
                 folder_candidate = Path(folder_value).expanduser()
                 if folder_candidate.is_absolute():
                     if has_managed_checkpoint(folder_candidate, entry):
-                        stale_absolute_path = (
+                        stale_stored_path = (
                             stored_candidate is not None
-                            and stored_candidate.is_absolute()
                             and not has_managed_checkpoint(stored_candidate, entry)
                         )
-                        if stale_absolute_path:
+                        if stale_stored_path:
                             containing_roots = []
                             resolved_folder = folder_candidate.resolve(strict=False)
                             for managed_root in roots:
@@ -727,11 +725,12 @@ def reconcile_missing_managed_entries(library, managed_roots):
                         ),
                         None
                     )
-                    stale_absolute_path = (
-                        stored_candidate is not None and stored_candidate.is_absolute()
+                    stale_stored_path = (
+                        stored_candidate is not None
+                        and not has_managed_checkpoint(stored_candidate, entry)
                     )
                     if current_root_match is not None:
-                        if stale_absolute_path:
+                        if stale_stored_path:
                             selected = current_root_match
                         else:
                             # The active download root already resolves this legacy entry.
