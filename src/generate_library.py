@@ -894,7 +894,10 @@ scanImportButton.addEventListener("click",async()=>{
  scanImportButton.disabled=true;importStatus.textContent="Scanning folders...";importList.innerHTML="";importFooter.hidden=true;
  try{const response=await fetch("/scan-import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({folder})});
  const result=await response.json();if(!response.ok||!result.candidates)throw new Error(result.error||"Folder scan failed.");
- importCandidates=result.candidates;importStatus.textContent=result.candidate_count+" model entry candidate(s), "+result.checkpoint_count+" checkpoint file(s), "+formatBytes(result.total_bytes)+". Review duplicates before importing.";
+ importCandidates=result.candidates;
+ const invalidFolders=result.invalid_folders||[];
+ const duplicateCount=importCandidates.filter(candidate=>candidate.is_duplicate).length;
+ importStatus.textContent=importCandidates.length+" model candidate(s), "+result.checkpoint_count+" checkpoint file(s), "+formatBytes(result.total_bytes)+", "+duplicateCount+" duplicate(s), "+invalidFolders.length+" invalid folder(s).";
  importCandidates.forEach(candidate=>{
   const label=document.createElement("label");label.className="import-candidate"+(candidate.is_duplicate?" duplicate":"");
   const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.value=candidate.candidate_key;checkbox.checked=!candidate.is_duplicate;checkbox.disabled=candidate.is_duplicate;
@@ -904,6 +907,13 @@ scanImportButton.addEventListener("click",async()=>{
   main.append(title,detail);
   if(candidate.is_duplicate){const duplicate=document.createElement("small");duplicate.className="duplicate-label";duplicate.textContent="Duplicate: "+candidate.duplicates.map(item=>item.kind.replaceAll("_"," ")).join(", ");main.append(duplicate);}
   label.append(checkbox,main);importList.appendChild(label);
+ });
+ invalidFolders.forEach(folder=>{
+  const item=document.createElement("div");item.className="import-candidate";
+  const main=document.createElement("span");main.className="import-candidate-main";
+  const title=document.createElement("strong");title.textContent=folder.name||folder.folder||"Unrecognized folder";
+  const detail=document.createElement("small");detail.textContent=folder.reason||"No usable checkpoint files were found.";
+  main.append(title,detail);item.appendChild(main);importList.appendChild(item);
  });
  importFooter.hidden=importCandidates.length===0;
  }catch(error){importStatus.textContent="ERROR: "+error.message;importCandidates=[];}finally{scanImportButton.disabled=false;}
