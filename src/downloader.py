@@ -11,9 +11,9 @@ import requests
 from tqdm import tqdm
 
 try:
-    from .download_control import DownloadCancelled
+    from .download_control import DownloadCancelled, DownloadNetworkError
 except ImportError:
-    from download_control import DownloadCancelled
+    from download_control import DownloadCancelled, DownloadNetworkError
 
 
 CHUNK_SIZE = 256 * 1024
@@ -280,8 +280,17 @@ def download_file(
                     requests.ChunkedEncodingError
                 ))
             )
-            if not retryable or retry_attempt >= 3:
+            if status_code in {401, 403}:
+                raise DownloadNetworkError(
+                    f"Download authorization was rejected (HTTP {status_code}). "
+                    "Check the Civitai API key and its permissions."
+                ) from error
+            if not retryable:
                 raise
+            if retry_attempt >= 3:
+                raise DownloadNetworkError(
+                    f"Download could not recover after 3 retries: {error}"
+                ) from error
             retry_attempt += 1
             retry_after = None
             if response is not None:
@@ -471,7 +480,7 @@ def download_version_assets(
 
                 key = "files_downloaded" if was_downloaded else "files_already_present"
                 results[key].append(str(path))
-            except DownloadCancelled:
+            except (DownloadCancelled, DownloadNetworkError):
                 raise
             except Exception as error:
                 message = f"Model file {destination.name}: {error}"
@@ -543,7 +552,7 @@ def download_version_assets(
                     )
                     key = "images_downloaded" if was_downloaded else "images_already_present"
                     results[key].append(str(path))
-                except DownloadCancelled:
+                except (DownloadCancelled, DownloadNetworkError):
                     raise
                 except Exception as error:
                     message = f"Image {index}: {error}"
