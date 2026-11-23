@@ -27,8 +27,8 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
     model_name = str(model.get("name") or "Unknown Model")
     creator = model.get("creator") or {}
     if isinstance(creator, dict):
-        creator_name = creator.get("username", "Unknown Creator")
-        creator_avatar = creator.get("image", "")
+        creator_name = str(creator.get("username") or "Unknown Creator")
+        creator_avatar = str(creator.get("image") or "")
     else:
         creator_name = str(creator)
         creator_avatar = ""
