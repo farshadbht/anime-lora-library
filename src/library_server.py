@@ -129,8 +129,6 @@ def refresh_offline_pages():
 
     registered_entries = []
     for entry in _library_entries(library):
-        if entry.get("storage_type") == "external":
-            continue
         try:
             folder = resolve_entry_storage_path(entry, DOWNLOADS).resolve(strict=False)
         except (OSError, ValueError):
@@ -145,10 +143,19 @@ def refresh_offline_pages():
         )
 
     for folder, entry in registered_entries:
-        if not is_archive(folder):
-            continue
         entry_id = str(entry["id"]) if entry.get("id") else None
         try:
+            if entry.get("storage_type") == "external":
+                if entry_id and folder.is_dir():
+                    page_path = PAGE_CACHE_PATH / entry_id / "index.html"
+                    if not page_path.is_file():
+                        generate_external_model_page(entry, page_path)
+                        refreshed += 1
+                continue
+
+            if not is_archive(folder):
+                continue
+
             if (entry.get("page_cache") or entry.get("storage_path")) and entry_id:
                 page_path = PAGE_CACHE_PATH / entry_id / "index.html"
                 if page_path.is_file():
