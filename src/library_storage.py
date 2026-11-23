@@ -50,6 +50,7 @@ def read_model_metadata(directory):
 def is_valid_civitai_archive(directory):
     """Return whether a folder has readable Civitai archive metadata objects."""
     root = Path(directory)
+    payloads = {}
     for filename in ("Metadata.json", "ArchiveIndex.json"):
         path = root / filename
         if not path.is_file():
@@ -60,7 +61,13 @@ def is_valid_civitai_archive(directory):
             return False
         if not isinstance(payload, dict):
             return False
-    return True
+        payloads[filename] = payload
+
+    versions = payloads["ArchiveIndex.json"].get("versions", [])
+    return (
+        isinstance(versions, list)
+        and all(isinstance(version, dict) and version.get("id") is not None for version in versions)
+    )
 
 
 def _is_version_directory(name):
