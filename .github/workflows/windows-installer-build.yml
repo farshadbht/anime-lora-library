@@ -35,6 +35,10 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
+      - name: Create build virtual environment
+        shell: pwsh
+        run: python -m venv .venv
+
       - name: Build application and installer
         shell: pwsh
         run: ./scripts/build_windows.ps1
