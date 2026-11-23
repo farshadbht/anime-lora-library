@@ -612,7 +612,25 @@ def reconcile_missing_managed_entries(library, managed_roots):
                 folder_candidate = Path(folder_value).expanduser()
                 if folder_candidate.is_absolute():
                     if has_managed_checkpoint(folder_candidate, entry):
-                        continue
+                        stale_absolute_path = (
+                            stored_candidate is not None
+                            and stored_candidate.is_absolute()
+                            and not has_managed_checkpoint(stored_candidate, entry)
+                        )
+                        if stale_absolute_path:
+                            containing_roots = []
+                            resolved_folder = folder_candidate.resolve(strict=False)
+                            for managed_root in roots:
+                                try:
+                                    resolved_folder.relative_to(managed_root)
+                                    containing_roots.append(managed_root)
+                                except ValueError:
+                                    continue
+                            if containing_roots:
+                                root = max(containing_roots, key=lambda item: len(item.parts))
+                                selected = (root, resolved_folder)
+                        if selected is None:
+                            continue
                 else:
                     existing_locations = []
                     for managed_root in roots:
