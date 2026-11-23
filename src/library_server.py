@@ -511,6 +511,7 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None, 
 
     if download_control:
         download_control.checkpoint()
+        download_control.seal()
 
     LIBRARY_PATH.write_text(
         json.dumps(library, indent=4, ensure_ascii=False),
