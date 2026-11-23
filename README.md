@@ -11,6 +11,8 @@ A Windows desktop application for discovering, downloading, importing, organizin
 - Automatically reconnect missing managed archives only when a unique Civitai model match is found across configured roots.
 - Keep generated pages for registered archives in the application cache so existing source-folder pages are not overwritten.
 - Automatically group checkpoints in model folders and keep loose checkpoint files as separate entries.
+- Recover model names and identifiers from Civitai Metadata.json and recognized ModelInfo.json files.
+- Open each model's archive folder or the exact folder containing its .safetensors checkpoint(s), including the selected version.
 - Search, filter, remove, restore, and bulk-move library entries between franchises.
 - Create and edit franchises, manage aliases, and change franchise types.
 - Configure the managed download directory while preserving existing archive locations.
