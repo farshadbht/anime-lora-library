@@ -477,7 +477,15 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None, 
 
     relative_folder = root.relative_to(DOWNLOADS).as_posix()
 
-    character_name = str(character_name or extract_character_name(model_name)).strip() or extract_character_name(model_name)
+    model_character_name = extract_character_name(model_name)
+    bookmark_character_name = str(character_name or "").strip()
+    has_english_bookmark_name = any("A" <= char <= "Z" or "a" <= char <= "z" for char in bookmark_character_name)
+    has_english_model_name = any("A" <= char <= "Z" or "a" <= char <= "z" for char in model_character_name)
+    character_name = (
+        bookmark_character_name if has_english_bookmark_name
+        else model_character_name if has_english_model_name
+        else bookmark_character_name or model_character_name
+    )
 
     anime_entry["characters"].append({
         "id": library_entry_id,
