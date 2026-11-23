@@ -175,6 +175,8 @@ class DownloadJobManager:
             if job is None or control is None:
                 raise ValueError("Download job was not found.")
             status = job.get("status")
+            if action in {"pause", "cancel"} and control.sealed:
+                raise ValueError("The download is finalizing and can no longer be interrupted.")
             if status in _TERMINAL_STATES or status == "cancelling":
                 raise ValueError(f"This download is already {status}.")
 
@@ -211,7 +213,8 @@ class DownloadJobManager:
                         "message": "Resuming download..."
                     })
             elif action == "cancel":
-                control.cancel()
+                if not control.cancel():
+                    raise ValueError("The download is finalizing and can no longer be interrupted.")
                 future = self._futures.get(job_id)
                 if future is not None and future.cancel():
                     self._futures.pop(job_id, None)
