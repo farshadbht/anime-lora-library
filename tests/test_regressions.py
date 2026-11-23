@@ -614,7 +614,7 @@ class LibraryHealthCheckTests(unittest.TestCase):
             )
 
 class OfflinePageRefreshTests(unittest.TestCase):
-    def test_refreshes_old_model_pages_and_skips_current_pages(self):
+    def test_refresh_preserves_registered_and_unregistered_user_pages(self):
         with tempfile.TemporaryDirectory() as temporary:
             downloads = Path(temporary)
             old_page_folder = downloads / "Old Model"
@@ -637,7 +637,15 @@ class OfflinePageRefreshTests(unittest.TestCase):
             library_path = downloads.parent / "config" / "library.json"
             settings_path = downloads.parent / "config" / "settings.json"
             library_path.parent.mkdir(parents=True, exist_ok=True)
-            library_path.write_text(json.dumps({"anime": []}), encoding="utf-8")
+            library_path.write_text(json.dumps({"anime": [{
+                "name": "Example",
+                "characters": [{
+                    "id": "legacy-entry",
+                    "name": "Old Model",
+                    "folder": "Old Model",
+                    "storage_type": "managed"
+                }]
+            }]}), encoding="utf-8")
             settings_path.write_text(json.dumps({}), encoding="utf-8")
 
             with (
