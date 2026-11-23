@@ -169,6 +169,7 @@ class PortableLibraryTests(unittest.TestCase):
             first_root.mkdir()
             existing = second_root / "Legacy Folder"
             existing.mkdir(parents=True)
+            (existing / "model.safetensors").write_bytes(b"weights")
             entry = {
                 "id": "entry-relative",
                 "folder": "Legacy Folder",
@@ -232,6 +233,8 @@ class PortableLibraryTests(unittest.TestCase):
             second = second_root / "Legacy Folder"
             first.mkdir(parents=True)
             second.mkdir(parents=True)
+            (first / "model.safetensors").write_bytes(b"first")
+            (second / "model.safetensors").write_bytes(b"second")
             entry = {
                 "id": "entry-relative-ambiguous",
                 "folder": "Legacy Folder",
