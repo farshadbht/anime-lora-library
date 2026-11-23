@@ -148,7 +148,7 @@ def scan_import_folder(folder):
                 metadata = json.loads((root / "Metadata.json").read_text(encoding="utf-8"))
                 if isinstance(metadata, dict) and metadata.get("name"):
                     archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeError, json.JSONDecodeError):
                 pass
             candidates.append(archive_candidate)
             return {
@@ -253,7 +253,7 @@ def scan_import_folder(folder):
                     )
                     if isinstance(metadata, dict) and metadata.get("name"):
                         archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
-                except (OSError, json.JSONDecodeError):
+                except (OSError, UnicodeError, json.JSONDecodeError):
                     pass
                 candidates.append(archive_candidate)
                 directories[:] = []
@@ -329,7 +329,7 @@ def _entry_model_id(entry, managed_root):
             payload = json.loads(metadata_path.read_text(encoding="utf-8"))
             value = payload.get("id") if isinstance(payload, dict) else None
             return str(value) if value is not None else None
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeError, json.JSONDecodeError):
             return None
     return None
 
@@ -421,7 +421,7 @@ def find_import_duplicates(candidates, library, managed_root):
             try:
                 metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
                 model_id = metadata.get("id") if isinstance(metadata, dict) else None
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeError, json.JSONDecodeError):
                 pass
         model_id = str(model_id) if model_id is not None else None
 
