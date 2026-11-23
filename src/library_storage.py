@@ -769,7 +769,7 @@ def reconcile_missing_managed_entries(library, managed_roots):
                         for value in stored_checkpoints:
                             if isinstance(value, str):
                                 expected_versions.update(
-                                    re.findall(r"\[([^\]]+)\]", value)
+                                    re.findall(r"\[(\d+)\]", value)
                                 )
                     stored_version_ids = entry.get("version_ids")
                     if isinstance(stored_version_ids, list):
