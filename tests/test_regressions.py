@@ -568,6 +568,51 @@ class PageExtractionTests(unittest.TestCase):
         self.assertEqual(panels[0]["negative_prompt"], "negative prompt words")
 
 
+class LibraryHealthCheckTests(unittest.TestCase):
+    def test_managed_cached_page_is_checked_in_application_cache(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / "downloads"
+            model = downloads / "Model"
+            model.mkdir(parents=True)
+            (model / "Metadata.json").write_text("{}", encoding="utf-8")
+            (model / "ArchiveIndex.json").write_text(
+                json.dumps({"versions": []}), encoding="utf-8"
+            )
+            (model / "model.safetensors").write_bytes(b"weights")
+            cache = root / "config" / "library_pages"
+            page = cache / "entry-1" / "index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text("<html>cached</html>", encoding="utf-8")
+            library_path = root / "config" / "library.json"
+            library_path.write_text(json.dumps({"anime": [{
+                "name": "Example",
+                "characters": [{
+                    "id": "entry-1",
+                    "name": "Model",
+                    "storage_type": "managed",
+                    "storage_path": str(model),
+                    "page_cache": True,
+                    "checkpoint_files": ["model.safetensors"]
+                }]
+            }]}), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "PAGE_CACHE_PATH", cache)
+            ):
+                result = library_server_module.library_health_check()
+                page.unlink()
+                missing_page_result = library_server_module.library_health_check()
+
+            self.assertEqual(result["issue_count"], 0)
+            self.assertEqual(missing_page_result["issue_count"], 1)
+            self.assertEqual(
+                missing_page_result["issues"][0]["issue"],
+                "missing_offline_page"
+            )
+
 class OfflinePageRefreshTests(unittest.TestCase):
     def test_refreshes_old_model_pages_and_skips_current_pages(self):
         with tempfile.TemporaryDirectory() as temporary:
