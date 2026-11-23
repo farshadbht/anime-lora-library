@@ -752,7 +752,9 @@ def scan_external_models(folder):
         "total_bytes": scanned["total_bytes"],
         "candidates": candidates,
         "invalid_folders": scanned.get("invalid_folders", []),
-        "invalid_count": scanned.get("invalid_count", 0)
+        "invalid_count": scanned.get("invalid_count", 0),
+        "warnings": scanned.get("warnings", []),
+        "warning_count": scanned.get("warning_count", 0)
     }
 
 
