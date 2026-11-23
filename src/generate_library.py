@@ -1755,6 +1755,11 @@ footer {{
         </form>
         <div id="add-status"></div>
         <progress id="download-progress" max="100" value="0" hidden style="width:100%;margin-top:10px"></progress>
+        <div id="download-controls" hidden style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+            <button type="button" id="download-pause" class="restore-button">Pause</button>
+            <button type="button" id="download-resume" class="move-button" hidden>Resume</button>
+            <button type="button" id="download-cancel" class="remove-button">Cancel</button>
+        </div>
     </section>
 
     <section class="online-search-panel">
@@ -1895,6 +1900,35 @@ document.addEventListener("click", event => {{
     }}
 }});
 
+let activeDownloadJobId = null;
+
+async function sendDownloadControl(action) {{
+    if (!activeDownloadJobId) return;
+    const response = await fetch("/download-control", {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{ job_id: activeDownloadJobId, action }})
+    }});
+    const payload = await response.json();
+    if (!response.ok || !payload.success) {{
+        throw new Error(payload.error || "Could not update the download.");
+    }}
+}}
+
+document.getElementById("download-pause").addEventListener("click", async () => {{
+    try {{ await sendDownloadControl("pause"); }}
+    catch (error) {{ document.getElementById("add-status").textContent = error.message; }}
+}});
+document.getElementById("download-resume").addEventListener("click", async () => {{
+    try {{ await sendDownloadControl("resume"); }}
+    catch (error) {{ document.getElementById("add-status").textContent = error.message; }}
+}});
+document.getElementById("download-cancel").addEventListener("click", async () => {{
+    if (!confirm("Cancel this download? Any safely saved partial file will be kept for a later retry.")) return;
+    try {{ await sendDownloadControl("cancel"); }}
+    catch (error) {{ document.getElementById("add-status").textContent = error.message; }}
+}});
+
 async function waitForDownload(jobId, status) {{
     while (true) {{
         await new Promise(resolve => setTimeout(resolve, 800));
@@ -1905,6 +1939,12 @@ async function waitForDownload(jobId, status) {{
         }}
 
         const job = payload.job || {{}};
+        const controls = document.getElementById("download-controls");
+        const terminal = ["completed", "completed_with_errors", "failed", "cancelled"].includes(job.status);
+        controls.hidden = terminal;
+        document.getElementById("download-pause").hidden = !["queued", "running"].includes(job.status);
+        document.getElementById("download-resume").hidden = job.status !== "paused";
+        document.getElementById("download-cancel").hidden = !job.can_cancel || job.status === "cancelling";
         const lines = [job.message || "Working..."];
         if (job.model_name) lines.push("Model: " + job.model_name);
         if (job.version_total) {{
@@ -1929,7 +1969,8 @@ async function waitForDownload(jobId, status) {{
         }}
         status.textContent = lines.join("\\n");
 
-        if (job.status === "completed") return job.result;
+        if (job.status === "completed" || job.status === "completed_with_errors") return job.result;
+        if (job.status === "cancelled") throw new Error("Download cancelled. Partial files were kept when safe.");
         if (job.status === "failed") throw new Error(job.error || "The download failed.");
     }}
 }}
@@ -1976,11 +2017,14 @@ document.getElementById("add-character-form").addEventListener("submit", async f
             throw new Error(started.error || "Could not start the download.");
         }}
 
+        activeDownloadJobId = started.job_id;
         button.textContent = "Downloading...";
         status.textContent = "Download job started. You can monitor its progress here.";
         const result = await waitForDownload(started.job_id, status);
 
         progress.hidden = true;
+        document.getElementById("download-controls").hidden = true;
+        activeDownloadJobId = null;
         status.textContent =
             (result.errors ? "COMPLETED WITH ERRORS: " : "SUCCESS! ") + result.model + "\\n" +
             "Franchise: " + (result.franchise || result.anime) + "\\n" +
@@ -1995,6 +2039,8 @@ document.getElementById("add-character-form").addEventListener("submit", async f
 
     }} catch (error) {{
         status.textContent = "ERROR: " + error.message;
+        document.getElementById("download-controls").hidden = true;
+        activeDownloadJobId = null;
         button.disabled = false;
         button.textContent = "Add Character & Download";
         progress.hidden = true;
