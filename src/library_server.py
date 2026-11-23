@@ -150,6 +150,17 @@ def refresh_offline_pages():
         try:
             if (entry.get("page_cache") or entry.get("storage_path")) and entry_id:
                 page_path = PAGE_CACHE_PATH / entry_id / "index.html"
+                if page_path.is_file():
+                    try:
+                        cached_html = page_path.read_text(encoding="utf-8")
+                    except (OSError, UnicodeError):
+                        cached_html = ""
+                    expected_id = json.dumps(entry_id)
+                    if (
+                        f"const MODEL_ENTRY_ID = {expected_id};" in cached_html
+                        and 'href="/downloads/index.html"' in cached_html
+                    ):
+                        continue
                 generate_offline_site(
                     folder,
                     entry_id=entry_id,
