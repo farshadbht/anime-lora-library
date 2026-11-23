@@ -268,6 +268,34 @@ class PortableLibraryTests(unittest.TestCase):
             self.assertEqual(result["warning_count"], 1)
             self.assertIn("metadata is missing or invalid", result["warnings"][0]["reason"])
 
+    def test_root_loose_checkpoints_stay_separate_from_versioned_model(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "Library Folder"
+            root.mkdir()
+            (root / "loose_a.safetensors").write_bytes(b"loose")
+            for version in ("Version 1", "Version 2"):
+                folder = root / version
+                folder.mkdir()
+                (folder / f"{version.replace(' ', '_')}.safetensors").write_bytes(
+                    version.encode()
+                )
+
+            result = scan_import_folder(root)
+
+            self.assertEqual(result["candidate_count"], 2)
+            self.assertEqual(result["checkpoint_count"], 3)
+            grouped = next(
+                candidate for candidate in result["candidates"]
+                if candidate["group_kind"] == "model_folder"
+            )
+            loose = next(
+                candidate for candidate in result["candidates"]
+                if candidate["group_kind"] == "loose_file"
+            )
+            self.assertEqual(grouped["file_count"], 2)
+            self.assertEqual(loose["name"], "loose_a")
+            self.assertEqual(loose["file_count"], 1)
+
     def test_scanner_reports_recognized_metadata_without_checkpoints(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
