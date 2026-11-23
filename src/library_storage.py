@@ -569,6 +569,27 @@ def reconcile_missing_managed_entries(library, managed_roots):
             # Metadata.json marks an archive root; don't treat its versions as separate models.
             directories[:] = []
 
+    def has_managed_checkpoint(folder, entry):
+        folder = Path(folder)
+        if not folder.is_dir():
+            return False
+        stored_files = entry.get("checkpoint_files")
+        if isinstance(stored_files, list):
+            for value in stored_files:
+                if not isinstance(value, str):
+                    continue
+                candidate = Path(value)
+                if not candidate.is_absolute():
+                    candidate = folder / candidate
+                try:
+                    resolved = candidate.resolve(strict=True)
+                    resolved.relative_to(folder.resolve(strict=True))
+                except (OSError, ValueError):
+                    continue
+                if resolved.is_file() and resolved.suffix.casefold() in CHECKPOINT_EXTENSIONS:
+                    return True
+        return bool(_recursive_checkpoint_files(folder))
+
     repaired = 0
     for franchise in library.get("anime", []):
         for entry in franchise.get("characters", []):
@@ -582,7 +603,7 @@ def reconcile_missing_managed_entries(library, managed_roots):
                 else None
             )
             if stored_candidate is not None and stored_candidate.is_absolute():
-                if stored_candidate.is_dir():
+                if has_managed_checkpoint(stored_candidate, entry):
                     continue
 
             selected = None
@@ -590,13 +611,13 @@ def reconcile_missing_managed_entries(library, managed_roots):
             if isinstance(folder_value, str) and folder_value.strip():
                 folder_candidate = Path(folder_value).expanduser()
                 if folder_candidate.is_absolute():
-                    if folder_candidate.is_dir():
+                    if has_managed_checkpoint(folder_candidate, entry):
                         continue
                 else:
                     existing_locations = []
                     for managed_root in roots:
                         candidate_path = (managed_root / folder_candidate).resolve(strict=False)
-                        if candidate_path.is_dir():
+                        if has_managed_checkpoint(candidate_path, entry):
                             existing_locations.append((managed_root, candidate_path))
 
                     current_root_match = next(
