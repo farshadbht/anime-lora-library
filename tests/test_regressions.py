@@ -705,11 +705,16 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 refreshed = library_server_module.refresh_offline_pages()
 
             self.assertEqual(refreshed, 1)
-            generate_page.assert_called_once_with(
-                archive,
-                entry_id="entry-1",
-                output_path=cache_path / "entry-1" / "index.html",
-                asset_url_prefix="/library-files/entry-1/"
+            generate_page.assert_called_once()
+            called_folder = Path(generate_page.call_args.args[0])
+            self.assertTrue(called_folder.samefile(archive))
+            self.assertEqual(
+                generate_page.call_args.kwargs,
+                {
+                    "entry_id": "entry-1",
+                    "output_path": cache_path / "entry-1" / "index.html",
+                    "asset_url_prefix": "/library-files/entry-1/"
+                }
             )
             self.assertEqual((archive / "index.html").read_text(encoding="utf-8"), source_page)
             self.assertEqual(
