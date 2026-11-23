@@ -614,6 +614,60 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 (current_page_folder / "index.html").read_text(encoding="utf-8")
             )
 
+    def test_registered_managed_archive_refreshes_into_page_cache(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / "downloads"
+            archive = downloads / "Imported Model"
+            archive.mkdir(parents=True)
+            (archive / "Metadata.json").write_text("{}", encoding="utf-8")
+            (archive / "ArchiveIndex.json").write_text(
+                json.dumps({"versions": []}), encoding="utf-8"
+            )
+            source_page = "<html>keep this existing page</html>"
+            (archive / "index.html").write_text(source_page, encoding="utf-8")
+            library_path = root / "config" / "library.json"
+            settings_path = root / "config" / "settings.json"
+            cache_path = root / "config" / "library_pages"
+            library_path.parent.mkdir(parents=True)
+            library_path.write_text(json.dumps({"anime": [{
+                "name": "Example",
+                "characters": [{
+                    "id": "entry-1",
+                    "name": "Imported Model",
+                    "folder": "Imported Model",
+                    "storage_type": "managed",
+                    "storage_path": str(archive)
+                }]
+            }]}), encoding="utf-8")
+            settings_path.write_text(json.dumps({}), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "SETTINGS_PATH", settings_path),
+                patch.object(library_server_module, "PAGE_CACHE_PATH", cache_path),
+                patch.object(library_server_module, "generate_offline_site") as generate_page
+            ):
+                refreshed = library_server_module.refresh_offline_pages()
+
+            self.assertEqual(refreshed, 1)
+            generate_page.assert_called_once_with(
+                archive,
+                entry_id="entry-1",
+                output_path=cache_path / "entry-1" / "index.html",
+                asset_url_prefix="/library-files/entry-1/"
+            )
+            self.assertEqual((archive / "index.html").read_text(encoding="utf-8"), source_page)
+            self.assertEqual(
+                library_generator.character_page_url({
+                    "id": "entry-1",
+                    "storage_type": "managed",
+                    "storage_path": str(archive)
+                }),
+                "/library-pages/entry-1/index.html"
+            )
+
     def test_cached_archive_page_does_not_modify_source_archive(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "Existing Model"
