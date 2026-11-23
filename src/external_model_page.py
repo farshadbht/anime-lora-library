@@ -27,6 +27,7 @@ def generate_external_model_page(entry, page_path):
     checkpoint_files = entry.get("checkpoint_files") or []
 
     checkpoint_cards = []
+    safetensors_found = False
     for relative in checkpoint_files:
         path = Path(relative)
         absolute = path if path.is_absolute() else root / path
@@ -36,6 +37,8 @@ def generate_external_model_page(entry, page_path):
             continue
         url = _local_file_url(entry_id, relative_to_root)
         size = absolute.stat().st_size
+        if absolute.suffix.casefold() == ".safetensors":
+            safetensors_found = True
         checkpoint_cards.append(
             '<li><a href="' + html.escape(url, quote=True) + '" download>' +
             html.escape(absolute.name) + '</a><span>' +
@@ -108,7 +111,7 @@ async function openCheckpointFolder(button){
  }catch(error){alert(error.message);button.textContent=old;}finally{button.disabled=false;}
 }
 </script></body></html>"""
-    page = (page.replace("__CHECKPOINT_DISABLED__", "" if checkpoint_cards else "disabled")
+    page = (page.replace("__CHECKPOINT_DISABLED__", "" if safetensors_found else "disabled")
         .replace("__TITLE__", html.escape(model_name))
         .replace("__CREATOR__", html.escape(str(creator_name)))
         .replace("__FILES__", "".join(checkpoint_cards) or "<li>No checkpoint files found.</li>")
