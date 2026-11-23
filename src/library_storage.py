@@ -37,14 +37,28 @@ def _is_version_directory(name):
 
 
 def _recursive_checkpoint_files(directory):
-    return sorted(
-        (
-            path for path in Path(directory).rglob("*")
-            if not path.is_symlink() and path.is_file()
-            and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
-        ),
-        key=lambda item: str(item).casefold()
-    )
+    """List checkpoints without traversing hidden, ignored, or symlinked folders."""
+    found = []
+    for current, directories, filenames in os.walk(directory, followlinks=False):
+        current_path = Path(current)
+        directories[:] = sorted(
+            (
+                name for name in directories
+                if name.casefold() not in IGNORED_DIRECTORY_NAMES
+                and not name.startswith(".")
+                and not (current_path / name).is_symlink()
+            ),
+            key=str.casefold
+        )
+        for filename in filenames:
+            path = current_path / filename
+            if (
+                not path.is_symlink()
+                and path.is_file()
+                and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
+            ):
+                found.append(path)
+    return sorted(found, key=lambda item: str(item).casefold())
 
 
 def _checkpoint_files(directory):
@@ -115,10 +129,7 @@ def scan_import_folder(folder):
     # A previously downloaded Civitai archive is already one logical model:
     # group checkpoint files across its version subfolders into one entry.
     if (root / "Metadata.json").is_file() and (root / "ArchiveIndex.json").is_file():
-        archive_files = sorted(
-            path for path in root.rglob("*")
-            if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
-        )
+        archive_files = _recursive_checkpoint_files(root)
         if archive_files:
             archive_candidate = _candidate(root, root, archive_files, "civitai_archive")
             try:
@@ -180,10 +191,7 @@ def scan_import_folder(folder):
 
         # Recognize nested Civitai archives as one model across all versions.
         if (current_path / "Metadata.json").is_file() and (current_path / "ArchiveIndex.json").is_file():
-            archive_files = sorted(
-                path for path in current_path.rglob("*")
-                if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS
-            )
+            archive_files = _recursive_checkpoint_files(current_path)
             if archive_files:
                 archive_candidate = _candidate(
                     root, current_path, archive_files, "civitai_archive"
@@ -443,10 +451,11 @@ def resolve_entry_storage_path(entry, managed_root):
 
 
 def reconcile_missing_managed_entries(library, managed_roots):
-    """Reconnect missing managed entries to uniquely matching Civitai archives.
+    """Reconnect missing managed entries only when one archive matches globally.
 
-    Civitai model IDs are used as the stable identity. External entries are
-    deliberately excluded, and ambiguous matches are left untouched.
+    Civitai model IDs are the stable identity. If the same model exists in
+    multiple managed roots, recovery refuses to guess. External entries are
+    deliberately excluded.
     """
     roots = []
     for value in managed_roots or []:
@@ -489,11 +498,26 @@ def reconcile_missing_managed_entries(library, managed_roots):
         for entry in franchise.get("characters", []):
             if entry.get("storage_type") == "external":
                 continue
-            try:
-                current_path = resolve_entry_storage_path(entry, roots[0])
-            except (OSError, ValueError):
-                current_path = None
-            if current_path is not None and current_path.is_dir():
+            # Relative legacy folder names may belong to any configured root.
+            # Treat the entry as present if it resolves in at least one root.
+            stored_path = entry.get("storage_path")
+            folder_value = entry.get("folder")
+            existing_locations = []
+            if isinstance(stored_path, str) and stored_path.strip():
+                stored_candidate = Path(stored_path).expanduser()
+                if stored_candidate.is_absolute() and stored_candidate.is_dir():
+                    existing_locations.append(stored_candidate.resolve(strict=False))
+            elif isinstance(folder_value, str) and folder_value.strip():
+                folder_candidate = Path(folder_value).expanduser()
+                if folder_candidate.is_absolute():
+                    if folder_candidate.is_dir():
+                        existing_locations.append(folder_candidate.resolve(strict=False))
+                else:
+                    for managed_root in roots:
+                        candidate_path = (managed_root / folder_candidate).resolve(strict=False)
+                        if candidate_path.is_dir():
+                            existing_locations.append(candidate_path)
+            if existing_locations:
                 continue
 
             metadata = entry.get("metadata")
@@ -502,21 +526,33 @@ def reconcile_missing_managed_entries(library, managed_roots):
             if model_id is None:
                 continue
 
-            selected = None
-            for root in roots:
-                matches = [path for candidate_root, path in locations_by_model_id.get(str(model_id).strip(), [])
-                           if candidate_root == root]
-                unique_matches = sorted(set(matches), key=lambda item: str(item).casefold())
-                if len(unique_matches) == 1:
-                    selected = (root, unique_matches[0])
-                    break
-                if len(unique_matches) > 1:
-                    selected = None
-                    break
-            if selected is None:
+            matches = sorted(
+                {
+                    path
+                    for _candidate_root, path in locations_by_model_id.get(
+                        str(model_id).strip(), []
+                    )
+                },
+                key=lambda item: str(item).casefold()
+            )
+            # Overlapping configured roots may discover the same physical path.
+            # Deduplicate that path, but never choose between distinct copies.
+            if len(matches) != 1:
                 continue
 
-            root, target = selected
+            target = matches[0]
+            containing_roots = []
+            for candidate_root in roots:
+                try:
+                    target.relative_to(candidate_root)
+                    containing_roots.append(candidate_root)
+                except ValueError:
+                    continue
+            if not containing_roots:
+                continue
+            # Prefer the most specific configured root so the stored relative
+            # folder remains meaningful when roots overlap.
+            root = max(containing_roots, key=lambda item: len(item.parts))
             try:
                 relative = target.relative_to(root)
             except ValueError:
