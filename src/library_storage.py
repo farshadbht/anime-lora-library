@@ -715,10 +715,12 @@ def reconcile_missing_managed_entries(library, managed_roots):
 def checkpoint_folder_for_entry(entry, managed_root, version_id=None):
     """Return the directory containing a model's .safetensors checkpoint(s)."""
     files = []
+    entry_root = resolve_entry_storage_path(entry, managed_root).resolve(strict=False)
     for path in checkpoint_paths_for_entry(entry, managed_root):
         try:
             resolved = Path(path).resolve(strict=True)
-        except OSError:
+            resolved.relative_to(entry_root)
+        except (OSError, ValueError):
             continue
         if not resolved.is_file() or resolved.suffix.casefold() != ".safetensors":
             continue
