@@ -608,11 +608,13 @@ def reconcile_missing_managed_entries(library, managed_roots):
                             archive_index_path.read_text(encoding="utf-8")
                         )
                         if isinstance(archive_index, dict):
-                            version_ids = {
-                                str(version["id"])
-                                for version in archive_index.get("versions", [])
-                                if isinstance(version, dict) and version.get("id") is not None
-                            }
+                            archive_versions = archive_index.get("versions", [])
+                            if isinstance(archive_versions, list):
+                                version_ids = {
+                                    str(version["id"])
+                                    for version in archive_versions
+                                    if isinstance(version, dict) and version.get("id") is not None
+                                }
                     except (OSError, UnicodeError, json.JSONDecodeError):
                         pass
                 locations_by_model_id.setdefault(str(model_id).strip(), []).append(
@@ -716,7 +718,12 @@ def reconcile_missing_managed_entries(library, managed_roots):
             if selected is None:
                 metadata = entry.get("metadata")
                 metadata = metadata if isinstance(metadata, dict) else {}
-                model_id = entry.get("civitai_model_id") or metadata.get("id")
+                model_id = (
+                    entry.get("civitai_model_id")
+                    or metadata.get("id")
+                    or metadata.get("modelId")
+                    or metadata.get("model_id")
+                )
                 if model_id is None:
                     continue
 
@@ -730,11 +737,13 @@ def reconcile_missing_managed_entries(library, managed_roots):
 
                 if len(matches) > 1:
                     expected_versions = set()
-                    for value in entry.get("checkpoint_files", []):
-                        if isinstance(value, str):
-                            expected_versions.update(
-                                re.findall(r"\[([^\]]+)\]", value)
-                            )
+                    stored_checkpoints = entry.get("checkpoint_files")
+                    if isinstance(stored_checkpoints, list):
+                        for value in stored_checkpoints:
+                            if isinstance(value, str):
+                                expected_versions.update(
+                                    re.findall(r"\[([^\]]+)\]", value)
+                                )
                     stored_version_ids = entry.get("version_ids")
                     if isinstance(stored_version_ids, list):
                         expected_versions.update(
