@@ -53,19 +53,25 @@ function preferEnglish(text){
   if(parts.length>1){const english=parts.find(hasLatin);if(english)return english;}
   return s;
 }
-function parseTitle(title){
+function parseTitle(title,category){
   let raw=String(title||'').trim().replace(/^#+\s*/,'');
   const tagMatch=raw.match(/\s*\|\s*(\[[^\]]+\])\s*$/);if(tagMatch)raw=raw.slice(0,tagMatch.index).trim();
   let character=raw,alternate='';
   const m=raw.match(/^(.+?)\s*[（(]([^()（）]+)[）)]\s*$/);
-  if(m){character=preferEnglish(m[1]);alternate=m[2].trim();}
-  else character=preferEnglish(raw);
+  if(m){
+    const first=m[1].trim(),inside=m[2].trim(),cat=String(category||'').trim().toLocaleLowerCase();
+    const detail=inside.toLocaleLowerCase();
+    const isFranchiseDetail=cat&&(cat.includes(detail)||detail.includes(cat));
+    if(isFranchiseDetail){character=preferEnglish(first);}
+    else if(!hasLatin(first)&&hasLatin(inside)){character=inside;alternate=first;}
+    else {character=preferEnglish(first);alternate=hasLatin(first)?inside:'';}
+  } else character=preferEnglish(raw);
   return {character:character||raw,alternate,tag:tagMatch?tagMatch[1]:'',original:String(title||'')};
 }
 function addEntry(url,title,category){
   if(!/^https:\/\/(www\.)?civitai\.(com|red)\/models\/\d+/i.test(url))return;
   const isUrlTitle=!title||/^https?:\/\//i.test(title.trim());
-  const parsed=parseTitle(isUrlTitle?'':title);
+  const parsed=parseTitle(isUrlTitle?'':title,category);
   entries.push({url,title:title||url,character:isUrlTitle?'':parsed.character,alternate:parsed.alternate,tag:parsed.tag,category:category||'Uncategorized',selected:true,status:'Ready',jobId:null});
 }
 function parseBookmarks(html){
@@ -99,7 +105,7 @@ function render(){
     tr.querySelector('.category').value=e.category;
     tr.querySelector('td .small').textContent=e.title+(e.tag?' · '+e.tag:'');
     const a=tr.querySelector('a');a.href=e.url;a.textContent=e.url;
-    tr.querySelector('.alt').textContent=e.alternate?'Japanese/alternate: '+e.alternate:'';
+    tr.querySelector('.alt').textContent=e.alternate?'Alternate name: '+e.alternate:'';
     tr.querySelector('.pick').checked=e.selected;
     tr.dataset.index=i;$('rows').appendChild(tr);
   });
