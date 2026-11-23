@@ -48,6 +48,7 @@ class DownloadControl:
             self._cancelled = True
             self._paused = False
             self._condition.notify_all()
+            return True
 
     def checkpoint(self):
         """Wait while paused and raise promptly when cancellation is requested."""
