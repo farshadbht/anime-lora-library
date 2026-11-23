@@ -349,6 +349,26 @@ class ExternalImportRegistrationTests(unittest.TestCase):
             self.assertTrue(image_file.is_file())
 
 
+    def test_external_safetensors_folder_button_is_disabled_without_safetensors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "external"
+            root.mkdir()
+            checkpoint = root / "model.ckpt"
+            checkpoint.write_bytes(b"model")
+            page_path = Path(temporary) / "cache" / "entry" / "index.html"
+            entry = {
+                "id": "entry",
+                "name": "External Model",
+                "storage_path": str(root),
+                "checkpoint_files": ["model.ckpt"],
+                "metadata": {}
+            }
+
+            generate_external_model_page(entry, page_path)
+            page = page_path.read_text(encoding="utf-8")
+
+            self.assertIn('onclick="openCheckpointFolder(this)" disabled', page)
+
 class ExternalLibraryRenderingTests(unittest.TestCase):
     def test_external_entry_renders_without_an_index_page_inside_source_folder(self):
         with tempfile.TemporaryDirectory() as temporary:
