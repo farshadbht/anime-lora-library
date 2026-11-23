@@ -19,7 +19,7 @@ button:disabled{opacity:.5;cursor:wait}.controls{display:flex;gap:10px;flex-wrap
 table{width:100%;border-collapse:collapse;margin-top:14px}th,td{text-align:left;padding:9px;border-bottom:1px solid #383842;vertical-align:top}
 th{color:#c9a7ff;font-size:12px}td input{width:100%}.small{font-size:11px;color:#999}
 .tag{display:inline-block;padding:3px 6px;background:#302a3a;border-radius:4px;color:#d8c2f4;font-size:10px}
-#preview{overflow-x:auto}.row-status{font-size:11px;color:#aaa}.row-status.error{color:#e6a0a0}.row-status.done{color:#8ed4c9}
+#preview{overflow-x:auto}.row-status{font-size:11px;color:#aaa;min-width:190px}.row-status.error{color:#e6a0a0}.row-status.done{color:#8ed4c9}.progress-track{height:7px;background:#111118;border-radius:8px;overflow:hidden;margin:7px 0 4px;min-width:150px}.progress-fill{height:100%;width:0;background:#9b70d0;transition:width .25s}.progress-fill.indeterminate{width:35%;animation:progress-slide 1.2s ease-in-out infinite alternate}@keyframes progress-slide{from{transform:translateX(0)}to{transform:translateX(185%)}}.progress-meta{font-size:10px;color:#999;line-height:1.5}.batch-progress{margin:14px 0 8px;padding:14px;background:#191920;border:1px solid #383842;border-radius:7px}.batch-progress strong{color:#e7d7fa}.batch-track{height:10px;background:#111118;border-radius:8px;overflow:hidden;margin:9px 0}.batch-fill{height:100%;width:0;background:#9b70d0;transition:width .25s}.batch-stats{display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:#aaa}
 </style></head><body>
 <header><a class="back" href="/downloads/index.html">← Back to Library</a><h1 style="margin-top:16px">Bulk LoRA Downloader</h1>
 <div class="muted">Import your Chrome bookmarks HTML. Folder names become anime categories; bookmark names identify characters.</div></header>
@@ -36,6 +36,7 @@ th{color:#c9a7ff;font-size:12px}td input{width:100%}.small{font-size:11px;color:
 <h2>2. Review before downloading</h2>
 <p class="muted">English names are preferred when available. Japanese names are retained when no English equivalent is supplied. You can edit character and category names before adding anything.</p>
 <div class="controls"><button id="queue">Queue selected downloads</button><span id="count" class="small"></span></div>
+<div id="batch-progress" class="batch-progress" hidden><strong id="batch-heading">Download progress</strong><div class="batch-track"><div id="batch-fill" class="batch-fill"></div></div><div id="batch-stats" class="batch-stats"></div><div id="batch-current" class="progress-meta"></div></div>
 <table><thead><tr><th><input type="checkbox" id="all" checked></th><th>Character name</th><th>Anime category (bookmark folder)</th><th>Bookmark title / URL</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table>
 </section>
 </main>
@@ -99,7 +100,7 @@ function render(){
   entries.forEach((e,i)=>{
     const tr=document.createElement('tr');
     const values=[e.character,e.category];
-    tr.innerHTML='<td><input type="checkbox" class="pick" checked></td><td><input class="character"></td><td><input class="category"></td><td><div class="small"></div><a target="_blank" rel="noopener noreferrer"></a><div class="small alt"></div></td><td class="row-status">Ready</td>';
+    tr.innerHTML='<td><input type="checkbox" class="pick" checked></td><td><input class="character"></td><td><input class="category"></td><td><div class="small"></div><a target="_blank" rel="noopener noreferrer"></a><div class="small alt"></div></td><td><div class="row-status">Ready</div><div class="progress-track" hidden><div class="progress-fill"></div></div><div class="progress-meta"></div></td>';
     tr.querySelector('.character').value=e.character;
     tr.querySelector('.character').placeholder='Auto-detect from Civitai title';
     tr.querySelector('.category').value=e.category;
@@ -119,25 +120,74 @@ $('parse-file').onclick=async()=>{
 $('parse-links').onclick=()=>{parsePasted();$('status').textContent=entries.length+' Civitai link(s) found.'};
 $('clear').onclick=()=>{entries=[];seenLinks=new Set();duplicateCount=0;$('rows').innerHTML='';$('preview').hidden=true;$('status').textContent='';$('paste').value='';$('file').value=''};
 $('all').onchange=()=>document.querySelectorAll('.pick').forEach(x=>x.checked=$('all').checked);
+function formatBytes(value){
+ if(!Number.isFinite(Number(value))||Number(value)<0)return '';
+ const n=Number(value);if(n<1024)return n+' B';
+ const units=['KB','MB','GB','TB'];let size=n/1024,index=0;
+ while(size>=1024&&index<units.length-1){size/=1024;index++;}
+ return size.toFixed(size>=100?0:1)+' '+units[index];
+}
+function formatEta(seconds){
+ if(!Number.isFinite(Number(seconds))||seconds<0)return '';
+ const total=Math.round(Number(seconds)),mins=Math.floor(total/60),secs=total%60;
+ return mins?mins+'m '+secs+'s':secs+'s';
+}
+function updateBatchSummary(){
+ const tracked=entries.filter(e=>e.jobId);
+ const box=$('batch-progress');box.hidden=!tracked.length;
+ if(!tracked.length)return;
+ let completed=0,failed=0,running=0,queued=0,activeFraction=0,current='';
+ for(const e of tracked){
+  const j=e.lastJob||{};
+  if(j.status==='completed')completed++;
+  else if(j.status==='failed')failed++;
+  else if(j.status==='running'){running++;activeFraction+=Number(j.asset_progress_percent||0)/100;current=j.asset_name||j.message||'Preparing download…';}
+  else if(j.status==='queued')queued++;
+ }
+ const total=tracked.length,finished=completed+failed;
+ const percent=Math.min(100,Math.round((finished+activeFraction)/total*100));
+ $('batch-fill').style.width=percent+'%';
+ $('batch-heading').textContent='Overall progress · '+percent+'%';
+ $('batch-stats').textContent=completed+' completed · '+running+' downloading · '+queued+' queued · '+failed+' failed · '+total+' total';
+ $('batch-current').textContent=running?'Currently downloading: '+current:(queued?'Next in queue: waiting for the current download to finish':(finished===total?'Batch finished.':''));
+}
 async function refreshJobs(){
  let active=false;
- for(const tr of [...$('rows').children]){
-  const e=entries[Number(tr.dataset.index)];if(!e.jobId)continue;
+ const rows=[...$('rows').children];
+ await Promise.all(rows.map(async tr=>{
+  const e=entries[Number(tr.dataset.index)];if(!e.jobId)return;
   try{
    const response=await fetch('/download-status?job_id='+encodeURIComponent(e.jobId));
-   const payload=await response.json();if(!response.ok||!payload.job)continue;
-   const job=payload.job,status=tr.querySelector('.row-status');
-   status.textContent=job.status==='queued'?'Queued':job.status==='running'?(job.stage||'Downloading')+': '+(job.message||'')+' '+(job.asset_progress_percent!=null?job.asset_progress_percent+'%':''):job.status==='completed'?'Completed':job.status==='failed'?'Failed: '+(job.error||''):(job.message||job.status);
+   const payload=await response.json();if(!response.ok||!payload.job)return;
+   const job=payload.job;e.lastJob=job;
+   const status=tr.querySelector('.row-status'),track=tr.querySelector('.progress-track'),fill=tr.querySelector('.progress-fill'),meta=tr.querySelector('.progress-meta');
+   let label=job.status==='queued'?'Queued':job.status==='running'?(job.stage||'Downloading'):job.status==='completed'?'Completed':job.status==='failed'?'Failed':(job.message||job.status);
+   status.textContent=label+(job.status==='failed'&&job.error?': '+job.error:'');
    status.className='row-status '+(job.status==='failed'?'error':job.status==='completed'?'done':'');
+   if(job.status==='running'||job.status==='queued'){
+    track.hidden=false;
+    const pct=job.asset_progress_percent;
+    fill.classList.toggle('indeterminate',pct==null);
+    fill.style.width=pct==null?'35%':Math.max(0,Math.min(100,Number(pct)))+'%';
+    const bytes=job.total_bytes?formatBytes(job.downloaded_bytes||0)+' / '+formatBytes(job.total_bytes):formatBytes(job.downloaded_bytes||0);
+    const speed=job.speed_bytes_per_second?formatBytes(job.speed_bytes_per_second)+'/s':'';
+    const eta=job.eta_seconds!=null?'ETA '+formatEta(job.eta_seconds):'';
+    meta.textContent=[job.asset_name||job.message,bytes,pct!=null?Number(pct).toFixed(1)+'%':'',speed,eta].filter(Boolean).join(' · ');
+   }else{
+    track.hidden=job.status!=='completed'&&job.status!=='failed';
+    fill.classList.remove('indeterminate');fill.style.width=job.status==='completed'?'100%':'0%';
+    meta.textContent=job.status==='completed'?'All assets processed':(job.message||'');
+   }
    if(job.status==='queued'||job.status==='running')active=true;
   }catch(_error){active=true}
- }
- if(active)window.setTimeout(refreshJobs,1200);
+ }));
+ updateBatchSummary();
+ if(active)window.setTimeout(refreshJobs,1000);
 }
 $('queue').onclick=async()=>{
  const trs=[...$('rows').children];const selected=trs.filter(tr=>tr.querySelector('.pick').checked);
  if(!selected.length)return;
- $('queue').disabled=true;let queued=0;
+ $('queue').disabled=true;let queued=0;let selectedCount=selected.length;
  for(const tr of selected){
   const e=entries[Number(tr.dataset.index)],character=tr.querySelector('.character').value.trim(),anime=tr.querySelector('.category').value.trim(),status=tr.querySelector('.row-status');
   if(!anime){status.textContent='Missing category';status.className='row-status error';continue;}
@@ -148,6 +198,6 @@ $('queue').onclick=async()=>{
    queued++;e.jobId=result.job_id;status.textContent='Queued · '+result.job_id;status.className='row-status done';
   }catch(err){status.textContent='Error: '+err.message;status.className='row-status error'}
  }
- $('queue').disabled=false;$('status').textContent=queued+' download(s) queued. Progress will update in this table.';if(queued)refreshJobs();
+ $('queue').disabled=false;$('status').textContent=queued+' of '+selectedCount+' download(s) queued. Live progress is shown below.';if(queued){updateBatchSummary();refreshJobs();}
 };
 </script></body></html>'''
