@@ -7,6 +7,7 @@ from src.library_storage import (
     checkpoint_folder_for_entry,
     reconcile_missing_managed_entries,
     scan_import_folder,
+    find_import_duplicates,
 )
 
 
@@ -129,6 +130,45 @@ class PortableLibraryTests(unittest.TestCase):
             self.assertEqual(repaired, 0)
             self.assertNotIn("storage_path", entry)
             self.assertTrue(existing.is_dir())
+
+    def test_duplicate_detection_uses_modelinfo_model_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            existing_root = root / "existing"
+            candidate_root = root / "candidate"
+            existing_root.mkdir()
+            candidate_root.mkdir()
+            (existing_root / "ModelInfo.json").write_text(
+                json.dumps({"modelId": 789}), encoding="utf-8"
+            )
+            (candidate_root / "ModelInfo.json").write_text(
+                json.dumps({"model_id": 789}), encoding="utf-8"
+            )
+            checkpoint = candidate_root / "candidate.safetensors"
+            checkpoint.write_bytes(b"checkpoint")
+            candidate = {
+                "candidate_key": "modelinfo",
+                "storage_path": str(candidate_root),
+                "file_paths": [str(checkpoint)]
+            }
+            library = {"anime": [{
+                "name": "Example",
+                "characters": [{
+                    "id": "existing-model",
+                    "storage_type": "external",
+                    "storage_path": str(existing_root),
+                    "checkpoint_files": []
+                }]
+            }]}
+
+            duplicates = find_import_duplicates(
+                [candidate], library, root / "downloads"
+            )
+
+            self.assertEqual(
+                duplicates["modelinfo"][0]["kind"],
+                "same_civitai_model"
+            )
 
     def test_scanner_reports_recognized_metadata_without_checkpoints(self):
         with tempfile.TemporaryDirectory() as temporary:
