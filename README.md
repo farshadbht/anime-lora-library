@@ -5,6 +5,10 @@ A Windows desktop application for discovering, downloading, importing, organizin
 ## Features
 
 - Search Civitai and download model versions, checkpoints, images, and descriptions.
+- Monitor all active and recent downloads in a central Download Center, including downloads started from individual LoRA pages or bookmark imports.
+- Pause, resume, or cancel individual downloads; control all queued/active jobs in a bookmark-import batch.
+- Resume interrupted transfers from safe partial files, retry temporary network errors and Civitai rate limits, validate known file sizes and SHA-256 hashes, and check available disk space before large transfers.
+- Distinguish clean completion, completion with asset errors, cancellation, and failure instead of presenting every finished job as a successful download.
 - Organize downloaded models into a local library and browse their information offline.
 - Register existing LoRA folders without copying, moving, renaming, or modifying source files.
 - Scan managed downloads or user-selected folders, preview duplicates, and report recognized metadata folders that have no checkpoint files.
@@ -108,6 +112,8 @@ anime-lora-library/
 │   └── build_windows.ps1
 ├── src/
 │   ├── api.py
+│   ├── download_center.py
+│   ├── download_control.py
 │   ├── app_paths.py
 │   ├── desktop_app.py
 │   ├── downloader.py
