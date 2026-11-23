@@ -130,6 +130,23 @@ class PortableLibraryTests(unittest.TestCase):
             self.assertNotIn("storage_path", entry)
             self.assertTrue(existing.is_dir())
 
+    def test_scanner_reports_recognized_metadata_without_checkpoints(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            invalid = root / "Metadata Only Model"
+            invalid.mkdir()
+            (invalid / "ModelInfo.json").write_text(
+                json.dumps({"name": "Metadata Only Model", "modelId": 789}),
+                encoding="utf-8"
+            )
+
+            result = scan_import_folder(root)
+
+            self.assertEqual(result["candidate_count"], 0)
+            self.assertEqual(result["invalid_count"], 1)
+            self.assertEqual(result["invalid_folders"][0]["name"], "Metadata Only Model")
+            self.assertIn("no checkpoint", result["invalid_folders"][0]["reason"])
+
     def test_scanner_ignores_hidden_and_temporary_checkpoint_folders(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
