@@ -160,7 +160,7 @@ def refresh_offline_pages():
         nonlocal refreshed
         entry_id = str(entry["id"]) if entry.get("id") else None
 
-        if entry.get("page_cache") and entry_id:
+        if (entry.get("page_cache") or entry.get("storage_path")) and entry_id:
             page_path = PAGE_CACHE_PATH / entry_id / "index.html"
             generate_offline_site(
                 folder,
@@ -1244,6 +1244,7 @@ def remove_character(anime_name, folder_name):
         and (
             character.get("storage_type") == "external"
             or character.get("page_cache")
+            or character.get("storage_path")
         )
     ):
         shutil.rmtree(PAGE_CACHE_PATH / str(character["id"]), ignore_errors=True)
