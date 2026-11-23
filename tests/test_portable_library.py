@@ -40,7 +40,7 @@ class PortableLibraryTests(unittest.TestCase):
             library = {"anime": [{"name": "Example", "characters": [entry]}]}
             repaired = reconcile_missing_managed_entries(library, [root])
             self.assertEqual(repaired, 1)
-            self.assertEqual(Path(entry["storage_path"]), archive)
+            self.assertTrue(Path(entry["storage_path"]).samefile(archive))
             self.assertEqual(entry["folder"], "Renamed Archive Folder")
             self.assertEqual(entry["storage_type"], "managed")
             self.assertTrue((Path(entry["storage_path"]) / entry["checkpoint_files"][0]).is_file())
@@ -93,7 +93,7 @@ class PortableLibraryTests(unittest.TestCase):
                     "Versions/Version B [222]/Files/second.safetensors",
                 ],
             }
-            self.assertEqual(checkpoint_folder_for_entry(entry, root, "222"), second)
+            self.assertTrue(checkpoint_folder_for_entry(entry, root, "222").samefile(second))
 
     def test_checkpoint_folder_finds_common_folder_for_all_versions(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -111,7 +111,7 @@ class PortableLibraryTests(unittest.TestCase):
                     "Versions/Version B [222]/Files/second.safetensors",
                 ],
             }
-            self.assertEqual(checkpoint_folder_for_entry(entry, root), root / "Versions")
+            self.assertTrue(checkpoint_folder_for_entry(entry, root).samefile(root / "Versions"))
 
 
 if __name__ == "__main__":
