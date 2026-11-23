@@ -6,6 +6,8 @@ from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
+import requests
+
 from src.download_control import DownloadCancelled, DownloadControl
 from src.download_jobs import DownloadJobManager
 from src.downloader import download_file, download_version_assets
@@ -141,6 +143,50 @@ class DownloadProgressCallbackTests(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertEqual(destination.read_bytes(), b"abcdef")
             self.assertEqual(calls[1].get("Range"), "bytes=3-")
+
+    def test_transient_rate_limit_is_retried(self):
+        calls = []
+
+        class RateLimitedResponse:
+            status_code = 429
+            headers = {"Retry-After": "0"}
+
+        class FakeResponse:
+            status_code = 200
+            headers = {"Content-Length": "3"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, chunk_size):
+                yield b"abc"
+
+        class FakeSession:
+            def get(self, *args, **kwargs):
+                calls.append(kwargs.get("headers", {}).copy())
+                if len(calls) == 1:
+                    raise requests.HTTPError("rate limited", response=RateLimitedResponse())
+                return FakeResponse()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "fixture.bin"
+            events = []
+            download_file(
+                FakeSession(),
+                "https://example.test/fixture.bin",
+                destination,
+                expected_size=3,
+                progress_callback=events.append
+            )
+            self.assertEqual(destination.read_bytes(), b"abc")
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(any(event.get("stage") == "retrying" for event in events))
 
     def test_cancel_preserves_partial_file_and_raises(self):
         control = DownloadControl()
