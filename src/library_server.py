@@ -38,6 +38,7 @@ from library_storage import (
     is_valid_civitai_archive
 )
 from external_model_page import generate_external_model_page
+from bulk_import import render_bulk_import_page
 
 
 DATA_ROOT = resolve_data_root(PROJECT_ROOT)
@@ -286,7 +287,7 @@ def extract_character_name(model_name):
 
 
 
-def add_character(url, anime_name, franchise_type=None, progress_callback=None):
+def add_character(url, anime_name, franchise_type=None, progress_callback=None, character_name=None):
     def report(stage, message, **details):
         if progress_callback:
             progress_callback({
@@ -476,7 +477,7 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None):
 
     relative_folder = root.relative_to(DOWNLOADS).as_posix()
 
-    character_name = extract_character_name(model_name)
+    character_name = str(character_name or extract_character_name(model_name)).strip() or extract_character_name(model_name)
 
     anime_entry["characters"].append({
         "id": library_entry_id,
@@ -1600,6 +1601,15 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed_url = urlparse(self.path)
+        if parsed_url.path == "/bulk-import":
+            body = render_bulk_import_page().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if parsed_url.path == "/download-status":
             job_id = parse_qs(parsed_url.query).get("job_id", [""])[0]
             job = DOWNLOAD_JOBS.get(job_id)
@@ -1722,7 +1732,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     add_character,
                     data.get("url", "").strip(),
                     data.get("anime", "").strip(),
-                    data.get("franchise_type")
+                    data.get("franchise_type"),
+                    character_name=data.get("character_name")
                 )
                 result = {
                     "success": True,
