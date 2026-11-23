@@ -796,6 +796,25 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
 
     library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
     duplicates = find_import_duplicates(candidates, library, DOWNLOADS)
+    skipped = [
+        {
+            "name": candidate["name"],
+            "reason": "Duplicate detected",
+            "matches": duplicates[candidate["candidate_key"]]
+        }
+        for candidate in candidates
+        if candidate["candidate_key"] in duplicates
+    ]
+    if len(skipped) == len(candidates):
+        return {
+            "success": True,
+            "imported": [],
+            "skipped": skipped,
+            "imported_count": 0,
+            "skipped_count": len(skipped),
+            "files_were_moved": False
+        }
+
     catalog = load_catalog(
         CATALOG_PATH, CATALOG_SEED_PATH,
         [item.get("name") for item in library.get("anime", [])]
@@ -815,7 +834,22 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
         library.setdefault("anime", []).append(anime_entry)
 
     imported = []
-    skipped = []
+    settings = (
+        json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        if SETTINGS_PATH.is_file() else {}
+    )
+    configured_roots = settings.get("managed_download_directories", [])
+    if not isinstance(configured_roots, list):
+        configured_roots = []
+    managed_roots = [DOWNLOADS.resolve(strict=False)]
+    for configured_root in configured_roots:
+        try:
+            resolved_root = Path(configured_root).expanduser().resolve(strict=False)
+            if resolved_root not in managed_roots:
+                managed_roots.append(resolved_root)
+        except (TypeError, OSError):
+            continue
+
     for candidate in candidates:
         key = candidate["candidate_key"]
         if key in duplicates:
@@ -838,18 +872,6 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
             except (OSError, json.JSONDecodeError):
                 metadata = {}
 
-        settings = (
-            json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-            if SETTINGS_PATH.is_file() else {}
-        )
-        managed_roots = [DOWNLOADS.resolve(strict=False)]
-        for configured_root in settings.get("managed_download_directories", []):
-            try:
-                resolved_root = Path(configured_root).expanduser().resolve(strict=False)
-                if resolved_root not in managed_roots:
-                    managed_roots.append(resolved_root)
-            except (TypeError, OSError):
-                continue
         containing_roots = []
         for managed_root in managed_roots:
             try:
