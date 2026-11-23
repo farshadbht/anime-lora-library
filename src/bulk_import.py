@@ -75,7 +75,7 @@ function parseBookmarks(html){
       const heading=dt.querySelector(':scope > H3');
       const anchor=dt.querySelector(':scope > A');
       const child=dt.querySelector(':scope > DL');
-      if(heading&&child){walk(child,heading.textContent.trim()||folder);}
+      if(heading&&child){walk(child,preferEnglish(heading.textContent.trim())||folder);}
       else if(anchor)addEntry(anchor.href,anchor.textContent.trim(),folder);
     }
   }
