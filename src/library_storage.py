@@ -167,6 +167,7 @@ def scan_import_folder(folder):
 
     candidates = []
     invalid_folders = []
+    warnings = []
     recognized_metadata_names = {
         "metadata.json", "modelinfo.json", "model_info.json",
         "archiveindex.json", "index.html"
@@ -189,10 +190,10 @@ def scan_import_folder(folder):
             if metadata.get("name"):
                 archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
             if not is_valid_civitai_archive(root):
-                invalid_folders.append({
+                warnings.append({
                     "folder": str(root),
                     "name": root.name,
-                    "reason": "Checkpoint files were found, but Civitai archive metadata is missing or invalid."
+                    "reason": "Checkpoint files were found, but Civitai archive metadata is missing or invalid. The model can still be registered as an external folder."
                 })
             candidates.append(archive_candidate)
             return {
@@ -203,6 +204,8 @@ def scan_import_folder(folder):
                 "candidates": candidates,
                 "invalid_folders": invalid_folders,
                 "invalid_count": len(invalid_folders),
+                "warnings": warnings,
+                "warning_count": len(warnings),
             }
         invalid_folders.append({
             "folder": str(root),
@@ -217,6 +220,8 @@ def scan_import_folder(folder):
             "candidates": [],
             "invalid_folders": invalid_folders,
             "invalid_count": len(invalid_folders),
+            "warnings": warnings,
+            "warning_count": len(warnings),
         }
 
     if has_recognized_metadata(root) and not _recursive_checkpoint_files(root):
@@ -248,6 +253,8 @@ def scan_import_folder(folder):
                 "candidates": candidates,
                 "invalid_folders": invalid_folders,
                 "invalid_count": len(invalid_folders),
+                "warnings": warnings,
+                "warning_count": len(warnings),
             }
 
     # Files placed directly in the selected folder are treated individually,
@@ -298,10 +305,10 @@ def scan_import_folder(folder):
                 if metadata.get("name"):
                     archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
                 if not is_valid_civitai_archive(current_path):
-                    invalid_folders.append({
+                    warnings.append({
                         "folder": str(current_path),
                         "name": current_path.name,
-                        "reason": "Checkpoint files were found, but Civitai archive metadata is missing or invalid."
+                        "reason": "Checkpoint files were found, but Civitai archive metadata is missing or invalid. The model can still be registered as an external folder."
                     })
                 candidates.append(archive_candidate)
                 directories[:] = []
@@ -334,6 +341,8 @@ def scan_import_folder(folder):
         "candidates": candidates,
         "invalid_folders": invalid_folders,
         "invalid_count": len(invalid_folders),
+        "warnings": warnings,
+        "warning_count": len(warnings),
     }
 
 
