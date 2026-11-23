@@ -600,8 +600,23 @@ def reconcile_missing_managed_entries(library, managed_roots):
                 continue
             model_id = metadata.get("id") if isinstance(metadata, dict) else None
             if model_id is not None and str(model_id).strip():
+                version_ids = set()
+                archive_index_path = Path(current) / "ArchiveIndex.json"
+                if archive_index_path.is_file():
+                    try:
+                        archive_index = json.loads(
+                            archive_index_path.read_text(encoding="utf-8")
+                        )
+                        if isinstance(archive_index, dict):
+                            version_ids = {
+                                str(version["id"])
+                                for version in archive_index.get("versions", [])
+                                if isinstance(version, dict) and version.get("id") is not None
+                            }
+                    except (OSError, UnicodeError, json.JSONDecodeError):
+                        pass
                 locations_by_model_id.setdefault(str(model_id).strip(), []).append(
-                    (root, Path(current).resolve(strict=False))
+                    (root, Path(current).resolve(strict=False), version_ids)
                 )
             # Metadata.json marks an archive root; don't treat its versions as separate models.
             directories[:] = []
@@ -705,15 +720,38 @@ def reconcile_missing_managed_entries(library, managed_roots):
                 if model_id is None:
                     continue
 
+                matching_archives = locations_by_model_id.get(
+                    str(model_id).strip(), []
+                )
                 matches = sorted(
-                    {
-                        path
-                        for _candidate_root, path in locations_by_model_id.get(
-                            str(model_id).strip(), []
-                        )
-                    },
+                    {path for _candidate_root, path, _versions in matching_archives},
                     key=lambda item: str(item).casefold()
                 )
+
+                if len(matches) > 1:
+                    expected_versions = set()
+                    for value in entry.get("checkpoint_files", []):
+                        if isinstance(value, str):
+                            expected_versions.update(
+                                re.findall(r"\[([^\]]+)\]", value)
+                            )
+                    stored_version_ids = entry.get("version_ids")
+                    if isinstance(stored_version_ids, list):
+                        expected_versions.update(
+                            str(value) for value in stored_version_ids if value is not None
+                        )
+                    if expected_versions:
+                        version_matches = {
+                            path
+                            for _candidate_root, path, version_ids in matching_archives
+                            if expected_versions.issubset(version_ids)
+                        }
+                        if len(version_matches) == 1:
+                            matches = sorted(
+                                version_matches,
+                                key=lambda item: str(item).casefold()
+                            )
+
                 # Overlapping configured roots may discover the same physical path.
                 # Deduplicate that path, but never choose between distinct copies.
                 if len(matches) != 1:
