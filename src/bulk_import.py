@@ -1,0 +1,130 @@
+from html import escape
+
+def render_bulk_import_page():
+    """Render the Chrome bookmarks importer. Browser-side parsing keeps Unicode intact."""
+    return r'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bulk LoRA Import</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#17171d;color:#eee;font:14px Arial,sans-serif}
+header{background:#22222b;border-bottom:1px solid #383842;padding:20px 4%}
+main{max-width:1150px;margin:28px auto;padding:0 4%}
+h1{font-size:22px;margin:0 0 6px}.muted{color:#999;font-size:12px;line-height:1.6}
+.panel{background:#22222b;border:1px solid #383842;border-radius:9px;padding:18px;margin:16px 0}
+input,textarea,select{background:#17171d;border:1px solid #494956;border-radius:5px;color:#eee;padding:10px;min-width:0}
+button,.back{background:#68449a;color:white;border:0;border-radius:5px;padding:10px 14px;font-weight:bold;cursor:pointer;text-decoration:none}
+button:disabled{opacity:.5;cursor:wait}.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#paste{width:100%;min-height:90px;margin:12px 0}#status{white-space:pre-wrap;color:#bbb;margin-top:12px}
+table{width:100%;border-collapse:collapse;margin-top:14px}th,td{text-align:left;padding:9px;border-bottom:1px solid #383842;vertical-align:top}
+th{color:#c9a7ff;font-size:12px}td input{width:100%}.small{font-size:11px;color:#999}
+.tag{display:inline-block;padding:3px 6px;background:#302a3a;border-radius:4px;color:#d8c2f4;font-size:10px}
+#preview{overflow-x:auto}.row-status{font-size:11px;color:#aaa}.row-status.error{color:#e6a0a0}.row-status.done{color:#8ed4c9}
+</style></head><body>
+<header><a class="back" href="/downloads/index.html">← Back to Library</a><h1 style="margin-top:16px">Bulk LoRA Downloader</h1>
+<div class="muted">Import your Chrome bookmarks HTML. Folder names become anime categories; bookmark names identify characters.</div></header>
+<main>
+<section class="panel">
+<h2>1. Import Chrome bookmarks</h2>
+<p class="muted">In Chrome, open Bookmark Manager (Ctrl+Shift+O), use the three-dot menu, choose Export bookmarks, then select the exported HTML file here. You can also paste Civitai links below.</p>
+<div class="controls"><input id="file" type="file" accept=".html,.htm,text/html"><button id="parse-file">Read bookmarks file</button></div>
+<textarea id="paste" placeholder="Or paste Civitai URLs, one per line."></textarea>
+<div class="controls"><button id="parse-links">Parse pasted links</button><button id="clear" style="background:#494956">Clear</button></div>
+<div id="status" role="status"></div>
+</section>
+<section class="panel" id="preview" hidden>
+<h2>2. Review before downloading</h2>
+<p class="muted">English names are preferred when available. Japanese names are retained when no English equivalent is supplied. You can edit character and category names before adding anything.</p>
+<div class="controls"><button id="queue">Queue selected downloads</button><span id="count" class="small"></span></div>
+<table><thead><tr><th><input type="checkbox" id="all" checked></th><th>Character name</th><th>Anime category (bookmark folder)</th><th>Bookmark title / URL</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);let entries=[];
+function hasLatin(s){return /[A-Za-z]/.test(s||'')}
+function preferEnglish(text){
+  let s=String(text||'').trim().replace(/^#+\s*/,'');
+  // A common bilingual pattern is "English (日本語)" or "English / 日本語".
+  const groups=[...s.matchAll(/([^()（）]+?)\s*[（(]([^()（）]+)[）)]/g)];
+  for(const m of groups){const a=m[1].trim(),b=m[2].trim();if(hasLatin(a)&&!hasLatin(b))return a;if(!hasLatin(a)&&hasLatin(b))return b;}
+  const parts=s.split(/\s*(?:\/|｜|\|)\s*/).filter(Boolean);
+  if(parts.length>1){const english=parts.find(hasLatin);if(english)return english;}
+  return s;
+}
+function parseTitle(title){
+  let raw=String(title||'').trim().replace(/^#+\s*/,'');
+  const tagMatch=raw.match(/\s*\|\s*(\[[^\]]+\])\s*$/);if(tagMatch)raw=raw.slice(0,tagMatch.index).trim();
+  let character=raw,alternate='';
+  const m=raw.match(/^(.+?)\s*[（(]([^()（）]+)[）)]\s*$/);
+  if(m){character=preferEnglish(m[1]);alternate=m[2].trim();}
+  else character=preferEnglish(raw);
+  return {character:character||raw,alternate,tag:tagMatch?tagMatch[1]:'',original:String(title||'')};
+}
+function addEntry(url,title,category){
+  if(!/^https:\/\/(www\.)?civitai\.(com|red)\/models\/\d+/i.test(url))return;
+  const parsed=parseTitle(title||'');
+  entries.push({url,title:title||url,character:parsed.character,alternate:parsed.alternate,tag:parsed.tag,category:category||'Uncategorized',selected:true,status:'Ready'});
+}
+function parseBookmarks(html){
+  const doc=new DOMParser().parseFromString(html,'text/html');entries=[];
+  function walk(dl,folder){
+    for(const dt of [...dl.children]){
+      if(dt.tagName!=='DT')continue;
+      const heading=dt.querySelector(':scope > H3');
+      const anchor=dt.querySelector(':scope > A');
+      const child=dt.querySelector(':scope > DL');
+      if(heading&&child){walk(child,heading.textContent.trim()||folder);}
+      else if(anchor)addEntry(anchor.href,anchor.textContent.trim(),folder);
+    }
+  }
+  const root=doc.querySelector('DL');if(root)walk(root,'Uncategorized');
+  render();
+}
+function parsePasted(){
+  entries=[];const lines=$('paste').value.split(/\r?\n/);
+  for(const line of lines){const match=line.match(/https:\/\/(?:www\.)?civitai\.(?:com|red)\/models\/\d+(?:\?[^\s]*)?/i);if(match)addEntry(match[0],match[0],'Uncategorized');}
+  render();
+}
+function render(){
+  $('preview').hidden=!entries.length;$('rows').innerHTML='';
+  entries.forEach((e,i)=>{
+    const tr=document.createElement('tr');
+    const values=[e.character,e.category];
+    tr.innerHTML='<td><input type="checkbox" class="pick" checked></td><td><input class="character"></td><td><input class="category"></td><td><div class="small"></div><a target="_blank" rel="noopener noreferrer"></a><div class="small alt"></div></td><td class="row-status">Ready</td>';
+    tr.querySelector('.character').value=e.character;
+    tr.querySelector('.category').value=e.category;
+    tr.querySelector('td .small').textContent=e.title+(e.tag?' · '+e.tag:'');
+    const a=tr.querySelector('a');a.href=e.url;a.textContent=e.url;
+    tr.querySelector('.alt').textContent=e.alternate?'Japanese/alternate: '+e.alternate:'';
+    tr.querySelector('.pick').checked=e.selected;
+    tr.dataset.index=i;$('rows').appendChild(tr);
+  });
+  $('count').textContent=entries.length+' bookmark(s) found';
+}
+$('parse-file').onclick=async()=>{
+ const f=$('file').files[0];if(!f){$('status').textContent='Choose the Chrome bookmarks HTML file first.';return;}
+ try{parseBookmarks(await f.text());$('status').textContent=entries.length+' Civitai bookmark(s) found. Check the categories and names before queueing.';}
+ catch(e){$('status').textContent='Could not read bookmarks: '+e.message;}
+};
+$('parse-links').onclick=()=>{parsePasted();$('status').textContent=entries.length+' Civitai link(s) found.'};
+$('clear').onclick=()=>{entries=[];$('rows').innerHTML='';$('preview').hidden=true;$('status').textContent='';$('paste').value='';$('file').value=''};
+$('all').onchange=()=>document.querySelectorAll('.pick').forEach(x=>x.checked=$('all').checked);
+$('queue').onclick=async()=>{
+ const trs=[...$('rows').children];const selected=trs.filter(tr=>tr.querySelector('.pick').checked);
+ if(!selected.length)return;
+ $('queue').disabled=true;let queued=0;
+ for(const tr of selected){
+  const e=entries[Number(tr.dataset.index)],character=tr.querySelector('.character').value.trim(),anime=tr.querySelector('.category').value.trim(),status=tr.querySelector('.row-status');
+  if(!character||!anime){status.textContent='Missing character/category';status.className='row-status error';continue;}
+  status.textContent='Submitting…';
+  try{
+   const response=await fetch('/start-download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:e.url,anime,character_name:character,franchise_type:'Anime / Manga'})});
+   const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||'Could not queue');
+   queued++;status.textContent='Queued · '+result.job_id;status.className='row-status done';
+  }catch(err){status.textContent='Error: '+err.message;status.className='row-status error'}
+ }
+ $('queue').disabled=false;$('status').textContent=queued+' download(s) queued. Downloads run one at a time in the background; check the main library download status for progress.';
+};
+</script></body></html>'''
