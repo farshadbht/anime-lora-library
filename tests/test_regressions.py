@@ -589,27 +589,61 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 encoding="utf-8"
             )
 
-            with patch.object(library_server_module, "DOWNLOADS", downloads):
-                with patch.object(
-                    library_server_module,
-                    "generate_offline_site",
-                    side_effect=lambda folder, entry_id=None: (folder / "index.html").write_text(
-                        f'const MODEL_ENTRY_ID = {json.dumps(entry_id)}; '
-                        '<a href="/downloads/index.html">Library</a> '
-                        '<button class="open-folder-button">Open LoRA Folder</button>',
-                        encoding="utf-8"
-                    )
-                ) as generate_page:
-                    refreshed = library_server_module.refresh_offline_pages()
+            library_path = downloads.parent / "config" / "library.json"
+            settings_path = downloads.parent / "config" / "settings.json"
+            library_path.parent.mkdir(parents=True, exist_ok=True)
+            library_path.write_text(json.dumps({"anime": []}), encoding="utf-8")
+            settings_path.write_text(json.dumps({}), encoding="utf-8")
 
-            self.assertEqual(refreshed, 1)
-            generate_page.assert_called_once()
-            called_folder = Path(generate_page.call_args.args[0]).resolve()
-            self.assertEqual(called_folder, old_page_folder.resolve())
-            self.assertIsNone(generate_page.call_args.kwargs.get("entry_id"))
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "SETTINGS_PATH", settings_path),
+                patch.object(library_server_module, "generate_offline_site") as generate_page
+            ):
+                refreshed = library_server_module.refresh_offline_pages()
+
+            self.assertEqual(refreshed, 0)
+            generate_page.assert_not_called()
+            self.assertEqual(
+                (old_page_folder / "index.html").read_text(encoding="utf-8"),
+                "<html>legacy page</html>"
+            )
             self.assertIn(
-                "open-folder-button",
-                (old_page_folder / "index.html").read_text(encoding="utf-8")
+                'const MODEL_ENTRY_ID = null;',
+                (current_page_folder / "index.html").read_text(encoding="utf-8")
+            )
+
+    def test_cached_archive_page_does_not_modify_source_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "Existing Model"
+            images = root / "Versions" / "Version A [11]" / "Images"
+            images.mkdir(parents=True)
+            (images / "preview image.png").write_bytes(b"image")
+            (root / "Metadata.json").write_text(json.dumps({
+                "name": "Existing Model",
+                "creator": {"username": "fixture"}
+            }), encoding="utf-8")
+            (root / "ArchiveIndex.json").write_text(json.dumps({
+                "versions": [{"id": 11, "name": "Version A"}]
+            }), encoding="utf-8")
+            original_page = "<html>owned by the user</html>"
+            (root / "index.html").write_text(original_page, encoding="utf-8")
+            cache_page = Path(temporary) / "config" / "library_pages" / "entry-1" / "index.html"
+
+            generated = generate_offline_site(
+                root,
+                entry_id="entry-1",
+                output_path=cache_page,
+                asset_url_prefix="/library-files/entry-1/"
+            )
+
+            self.assertEqual(generated, cache_page)
+            self.assertEqual((root / "index.html").read_text(encoding="utf-8"), original_page)
+            cached_html = cache_page.read_text(encoding="utf-8")
+            self.assertIn(
+                "/library-files/entry-1/Versions/Version%20A%20%5B11%5D/Images/preview%20image.png",
+                cached_html
             )
 
 
