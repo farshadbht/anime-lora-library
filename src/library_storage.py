@@ -29,8 +29,9 @@ def sha256_file(path, chunk_size=1024 * 1024):
 
 
 def read_model_metadata(directory):
-    """Read the first valid recognized model metadata file in a folder."""
+    """Merge recognized metadata files, preferring fields from Metadata.json."""
     root = Path(directory)
+    combined = {}
     for filename in ("Metadata.json", "ModelInfo.json", "model_info.json"):
         path = root / filename
         if not path.is_file():
@@ -40,8 +41,9 @@ def read_model_metadata(directory):
         except (OSError, UnicodeError, json.JSONDecodeError):
             continue
         if isinstance(payload, dict):
-            return payload
-    return {}
+            for key, value in payload.items():
+                combined.setdefault(key, value)
+    return combined
 
 
 def _is_version_directory(name):
