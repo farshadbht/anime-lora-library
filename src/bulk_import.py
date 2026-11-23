@@ -19,7 +19,7 @@ button:disabled{opacity:.5;cursor:wait}.controls{display:flex;gap:10px;flex-wrap
 table{width:100%;border-collapse:collapse;margin-top:14px}th,td{text-align:left;padding:9px;border-bottom:1px solid #383842;vertical-align:top}
 th{color:#c9a7ff;font-size:12px}td input{width:100%}.small{font-size:11px;color:#999}
 .tag{display:inline-block;padding:3px 6px;background:#302a3a;border-radius:4px;color:#d8c2f4;font-size:10px}
-#preview{overflow-x:auto}.row-status{font-size:11px;color:#aaa;min-width:190px}.row-status.error{color:#e6a0a0}.row-status.done{color:#8ed4c9}.progress-track{height:7px;background:#111118;border-radius:8px;overflow:hidden;margin:7px 0 4px;min-width:150px}.progress-fill{height:100%;width:0;background:#9b70d0;transition:width .25s}.progress-fill.indeterminate{width:35%;animation:progress-slide 1.2s ease-in-out infinite alternate}@keyframes progress-slide{from{transform:translateX(0)}to{transform:translateX(185%)}}.progress-meta{font-size:10px;color:#999;line-height:1.5}.batch-progress{margin:14px 0 8px;padding:14px;background:#191920;border:1px solid #383842;border-radius:7px}.batch-progress strong{color:#e7d7fa}.batch-track{height:10px;background:#111118;border-radius:8px;overflow:hidden;margin:9px 0}.batch-fill{height:100%;width:0;background:#9b70d0;transition:width .25s}.batch-stats{display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:#aaa}
+#preview{overflow-x:auto}.row-status{font-size:11px;color:#aaa;min-width:190px}.row-status.error{color:#e6a0a0}.row-status.done{color:#8ed4c9}.progress-track{height:7px;background:#111118;border-radius:8px;overflow:hidden;margin:7px 0 4px;min-width:150px}.progress-fill{height:100%;width:0;background:#9b70d0;transition:width .25s}.progress-fill.indeterminate{width:35%;animation:progress-slide 1.2s ease-in-out infinite alternate}@keyframes progress-slide{from{transform:translateX(0)}to{transform:translateX(185%)}}.progress-meta{font-size:10px;color:#999;line-height:1.5}.batch-progress{margin:14px 0 8px;padding:14px;background:#191920;border:1px solid #383842;border-radius:7px}.batch-progress strong{color:#e7d7fa}.batch-track{height:10px;background:#111118;border-radius:8px;overflow:hidden;margin:9px 0}.batch-fill{height:100%;width:0;background:#9b70d0;transition:width .25s}.batch-stats{display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:#aaa}.job-controls,.batch-controls{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.job-controls button,.batch-controls button{padding:5px 8px;border:1px solid #51465f;border-radius:5px;background:#302a3a;color:#e2d1fa;font-size:10px;cursor:pointer}.job-controls button[data-action="cancel"],.batch-controls button[data-action="cancel"]{background:#442d32;border-color:#70464d;color:#f0c5c5}
 </style></head><body>
 <header><a class="back" href="/downloads/index.html">← Back to Library</a><h1 style="margin-top:16px">Bulk LoRA Downloader</h1>
 <div class="muted">Import your Chrome bookmarks HTML. Folder names become anime categories; bookmark names identify characters.</div></header>
@@ -36,7 +36,7 @@ th{color:#c9a7ff;font-size:12px}td input{width:100%}.small{font-size:11px;color:
 <h2>2. Review before downloading</h2>
 <p class="muted">English names are preferred when available. Japanese names are retained when no English equivalent is supplied. You can edit character and category names before adding anything.</p>
 <div class="controls"><button id="queue">Queue selected downloads</button><span id="count" class="small"></span></div>
-<div id="batch-progress" class="batch-progress" hidden><strong id="batch-heading">Download progress</strong><div class="batch-track"><div id="batch-fill" class="batch-fill"></div></div><div id="batch-stats" class="batch-stats"></div><div id="batch-current" class="progress-meta"></div></div>
+<div id="batch-progress" class="batch-progress" hidden><strong id="batch-heading">Download progress</strong><div class="batch-track"><div id="batch-fill" class="batch-fill"></div></div><div id="batch-stats" class="batch-stats"></div><div id="batch-current" class="progress-meta"></div><div id="batch-controls" class="batch-controls" hidden><button type="button" data-action="pause">Pause all</button><button type="button" data-action="resume" hidden>Resume all</button><button type="button" data-action="cancel">Cancel remaining</button></div></div>
 <table><thead><tr><th><input type="checkbox" id="all" checked></th><th>Character name</th><th>Anime category (bookmark folder)</th><th>Bookmark title / URL</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table>
 </section>
 </main>
@@ -100,7 +100,7 @@ function render(){
   entries.forEach((e,i)=>{
     const tr=document.createElement('tr');
     const values=[e.character,e.category];
-    tr.innerHTML='<td><input type="checkbox" class="pick" checked></td><td><input class="character"></td><td><input class="category"></td><td><div class="small"></div><a target="_blank" rel="noopener noreferrer"></a><div class="small alt"></div></td><td><div class="row-status">Ready</div><div class="progress-track" hidden><div class="progress-fill"></div></div><div class="progress-meta"></div></td>';
+    tr.innerHTML='<td><input type="checkbox" class="pick" checked></td><td><input class="character"></td><td><input class="category"></td><td><div class="small"></div><a target="_blank" rel="noopener noreferrer"></a><div class="small alt"></div></td><td><div class="row-status">Ready</div><div class="progress-track" hidden><div class="progress-fill"></div></div><div class="progress-meta"></div><div class="job-controls" hidden><button type="button" data-action="pause">Pause</button><button type="button" data-action="resume" hidden>Resume</button><button type="button" data-action="cancel">Cancel</button></div></td>';
     tr.querySelector('.character').value=e.character;
     tr.querySelector('.character').placeholder='Auto-detect from Civitai title';
     tr.querySelector('.category').value=e.category;
@@ -136,21 +136,60 @@ function updateBatchSummary(){
  const tracked=entries.filter(e=>e.jobId);
  const box=$('batch-progress');box.hidden=!tracked.length;
  if(!tracked.length)return;
- let completed=0,failed=0,running=0,queued=0,activeFraction=0,current='';
+ let completed=0,withErrors=0,failed=0,cancelled=0,running=0,queued=0,paused=0,activeFraction=0,current='';
  for(const e of tracked){
   const j=e.lastJob||{};
   if(j.status==='completed')completed++;
+  else if(j.status==='completed_with_errors')withErrors++;
   else if(j.status==='failed')failed++;
-  else if(j.status==='running'){running++;activeFraction+=Number(j.asset_progress_percent||0)/100;current=j.asset_name||j.message||'Preparing download…';}
+  else if(j.status==='cancelled')cancelled++;
+  else if(j.status==='paused')paused++;
+  else if(j.status==='running'||j.status==='cancelling'){running++;activeFraction+=Number(j.asset_progress_percent||0)/100;current=j.asset_name||j.message||'Preparing download…';}
   else if(j.status==='queued')queued++;
  }
- const total=tracked.length,finished=completed+failed;
+ const total=tracked.length,finished=completed+withErrors+failed+cancelled;
  const percent=Math.min(100,Math.round((finished+activeFraction)/total*100));
  $('batch-fill').style.width=percent+'%';
  $('batch-heading').textContent='Overall progress · '+percent+'%';
- $('batch-stats').textContent=completed+' completed · '+running+' downloading · '+queued+' queued · '+failed+' failed · '+total+' total';
- $('batch-current').textContent=running?'Currently downloading: '+current:(queued?'Next in queue: waiting for the current download to finish':(finished===total?'Batch finished.':''));
+ $('batch-stats').textContent=completed+' completed · '+withErrors+' with errors · '+running+' active · '+queued+' queued · '+paused+' paused · '+cancelled+' cancelled · '+failed+' failed · '+total+' total';
+ $('batch-current').textContent=running?'Currently active: '+current:(paused?'One or more downloads are paused':(queued?'Next in queue: waiting for the current download to finish':(finished===total?'Batch finished.':'')));
+ const controls=$('batch-controls');
+ controls.hidden=!(queued||running||paused);
+ controls.querySelector('[data-action="pause"]').hidden=!(queued||running);
+ controls.querySelector('[data-action="resume"]').hidden=!paused;
+ controls.querySelector('[data-action="cancel"]').hidden=!(queued||running||paused);
 }
+async function controlDownload(jobId,action){
+ const response=await fetch('/download-control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_id:jobId,action})});
+ const payload=await response.json();
+ if(!response.ok||!payload.success)throw new Error(payload.error||'Could not update download.');
+ return payload.job;
+}
+$('rows').addEventListener('click',async event=>{
+ const button=event.target.closest('button[data-action]');if(!button)return;
+ const tr=button.closest('tr');const e=entries[Number(tr.dataset.index)];
+ if(!e||!e.jobId)return;
+ button.disabled=true;
+ try{await controlDownload(e.jobId,button.dataset.action);await refreshJobs();}
+ catch(error){tr.querySelector('.row-status').textContent=error.message;}
+ finally{button.disabled=false;}
+});
+$('batch-controls').addEventListener('click',async event=>{
+ const button=event.target.closest('button[data-action]');if(!button)return;
+ const action=button.dataset.action;
+ if(action==='cancel'&&!confirm('Cancel all queued and active downloads in this batch?'))return;
+ button.disabled=true;
+ try{
+  for(const e of entries.filter(item=>item.jobId)){
+   let job=e.lastJob;
+   if(!job){const response=await fetch('/download-status?job_id='+encodeURIComponent(e.jobId));const payload=await response.json();job=payload.job;}
+   if(!job)continue;
+   const shouldControl=action==='pause'?['queued','running'].includes(job.status):action==='resume'?job.status==='paused':['queued','running','paused','cancelling'].includes(job.status);
+   if(shouldControl){try{await controlDownload(e.jobId,action);}catch(_error){}}
+  }
+  await refreshJobs();
+ }finally{button.disabled=false;}
+});
 async function refreshJobs(){
  let active=false;
  const rows=[...$('rows').children];
@@ -161,10 +200,15 @@ async function refreshJobs(){
    const payload=await response.json();if(!response.ok||!payload.job)return;
    const job=payload.job;e.lastJob=job;
    const status=tr.querySelector('.row-status'),track=tr.querySelector('.progress-track'),fill=tr.querySelector('.progress-fill'),meta=tr.querySelector('.progress-meta');
-   let label=job.status==='queued'?'Queued':job.status==='running'?(job.stage||'Downloading'):job.status==='completed'?'Completed':job.status==='failed'?'Failed':(job.message||job.status);
-   status.textContent=label+(job.status==='failed'&&job.error?': '+job.error:'');
-   status.className='row-status '+(job.status==='failed'?'error':job.status==='completed'?'done':'');
-   if(job.status==='running'||job.status==='queued'){
+   const controls=tr.querySelector('.job-controls');
+   let label=job.status==='queued'?'Queued':job.status==='running'?(job.stage||'Downloading'):job.status==='paused'?'Paused':job.status==='cancelling'?'Cancelling':job.status==='completed'?'Completed':job.status==='completed_with_errors'?'Completed with errors':job.status==='cancelled'?'Cancelled':job.status==='failed'?'Failed':(job.message||job.status);
+   status.textContent=label+(job.error?': '+job.error:'');
+   status.className='row-status '+(['failed','completed_with_errors','cancelled'].includes(job.status)?'error':job.status==='completed'?'done':'');
+   controls.hidden=['completed','completed_with_errors','failed','cancelled'].includes(job.status);
+   controls.querySelector('[data-action="pause"]').hidden=!['queued','running'].includes(job.status);
+   controls.querySelector('[data-action="resume"]').hidden=job.status!=='paused';
+   controls.querySelector('[data-action="cancel"]').hidden=!job.can_cancel||job.status==='cancelling';
+   if(['running','queued','paused','cancelling'].includes(job.status)){
     track.hidden=false;
     const pct=job.asset_progress_percent;
     fill.classList.toggle('indeterminate',pct==null);
@@ -175,10 +219,10 @@ async function refreshJobs(){
     meta.textContent=[job.asset_name||job.message,bytes,pct!=null?Number(pct).toFixed(1)+'%':'',speed,eta].filter(Boolean).join(' · ');
    }else{
     track.hidden=job.status!=='completed'&&job.status!=='failed';
-    fill.classList.remove('indeterminate');fill.style.width=job.status==='completed'?'100%':'0%';
-    meta.textContent=job.status==='completed'?'All assets processed':(job.message||'');
+    fill.classList.remove('indeterminate');fill.style.width=['completed','completed_with_errors'].includes(job.status)?'100%':'0%';
+    meta.textContent=['completed','completed_with_errors'].includes(job.status)?'All assets processed':(job.message||'');
    }
-   if(job.status==='queued'||job.status==='running')active=true;
+   if(['queued','running','cancelling'].includes(job.status))active=true;
   }catch(_error){active=true}
  }));
  updateBatchSummary();
