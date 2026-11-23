@@ -1713,6 +1713,10 @@ footer {{
         </div>
     </div>
     <nav class="header-actions" aria-label="Main navigation">
+        <a class="manage-link" href="/bulk-import" title="Import multiple Civitai LoRA bookmarks">
+            <span class="trash-icon">&#128218;</span>
+            <span>Bulk Import</span>
+        </a>
         <a class="manage-link" href="manage.html?view=settings" title="Configure your Civitai API key">
             <span class="trash-icon">&#9881;</span>
             <span>Settings</span>
