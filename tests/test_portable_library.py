@@ -108,7 +108,7 @@ class PortableLibraryTests(unittest.TestCase):
             self.assertTrue(first_archive.is_dir())
             self.assertTrue(second_archive.is_dir())
 
-    def test_relative_legacy_folder_is_checked_against_every_managed_root(self):
+    def test_relative_legacy_folder_reconnects_to_unique_secondary_managed_root(self):
         with tempfile.TemporaryDirectory() as temporary:
             first_root = Path(temporary) / "first"
             second_root = Path(temporary) / "second"
@@ -119,7 +119,6 @@ class PortableLibraryTests(unittest.TestCase):
                 "id": "entry-relative",
                 "folder": "Legacy Folder",
                 "storage_type": "managed",
-                "civitai_model_id": 123,
             }
             library = {"anime": [{"name": "Example", "characters": [entry]}]}
 
@@ -127,8 +126,9 @@ class PortableLibraryTests(unittest.TestCase):
                 library, [first_root, second_root]
             )
 
-            self.assertEqual(repaired, 0)
-            self.assertNotIn("storage_path", entry)
+            self.assertEqual(repaired, 1)
+            self.assertEqual(Path(entry["storage_path"]), existing.resolve())
+            self.assertEqual(entry["folder"], "Legacy Folder")
             self.assertTrue(existing.is_dir())
 
     def test_duplicate_detection_uses_modelinfo_model_id(self):
@@ -169,6 +169,28 @@ class PortableLibraryTests(unittest.TestCase):
                 duplicates["modelinfo"][0]["kind"],
                 "same_civitai_model"
             )
+
+    def test_relative_legacy_folder_is_not_guessed_when_roots_have_same_name(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            first_root = Path(temporary) / "first"
+            second_root = Path(temporary) / "second"
+            first = first_root / "Legacy Folder"
+            second = second_root / "Legacy Folder"
+            first.mkdir(parents=True)
+            second.mkdir(parents=True)
+            entry = {
+                "id": "entry-relative-ambiguous",
+                "folder": "Legacy Folder",
+                "storage_type": "managed",
+            }
+            library = {"anime": [{"name": "Example", "characters": [entry]}]}
+
+            repaired = reconcile_missing_managed_entries(
+                library, [first_root, second_root]
+            )
+
+            self.assertEqual(repaired, 0)
+            self.assertNotIn("storage_path", entry)
 
     def test_scanner_reports_recognized_metadata_without_checkpoints(self):
         with tempfile.TemporaryDirectory() as temporary:
