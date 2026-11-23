@@ -1285,7 +1285,7 @@ def open_archive_folder(folder_name="", entry_id=None, target_kind="model", vers
     if not hasattr(os, "startfile"):
         raise RuntimeError("Opening model folders is supported on Windows.")
     os.startfile(str(target))
-    return {"success": True, "path": str(target)}
+    return {"success": True}
 
 
 def restore_character(folder_name, anime_name):
