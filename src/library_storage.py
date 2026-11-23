@@ -53,7 +53,7 @@ def is_valid_civitai_archive(directory):
     payloads = {}
     for filename in ("Metadata.json", "ArchiveIndex.json"):
         path = root / filename
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             return False
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -614,6 +614,12 @@ def reconcile_missing_managed_entries(library, managed_roots):
                 key=str.casefold
             )
             if "Metadata.json" not in filenames:
+                continue
+            if (
+                not is_valid_civitai_archive(current)
+                or not _recursive_checkpoint_files(current)
+            ):
+                directories[:] = []
                 continue
             try:
                 metadata = json.loads((Path(current) / "Metadata.json").read_text(encoding="utf-8"))
