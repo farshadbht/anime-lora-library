@@ -39,6 +39,7 @@ from library_storage import (
 )
 from external_model_page import generate_external_model_page
 from bulk_import import render_bulk_import_page
+from download_center import render_download_center_page
 
 
 DATA_ROOT = resolve_data_root(PROJECT_ROOT)
@@ -1620,6 +1621,15 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed_url = urlparse(self.path)
+        if parsed_url.path == "/downloads":
+            body = render_download_center_page().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if parsed_url.path == "/bulk-import":
             body = render_bulk_import_page().encode("utf-8")
             self.send_response(200)
