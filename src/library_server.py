@@ -136,11 +136,7 @@ def refresh_offline_pages():
         registered_entries.append((folder, entry))
 
     def is_archive(folder):
-        return (
-            folder.is_dir()
-            and (folder / "Metadata.json").is_file()
-            and (folder / "ArchiveIndex.json").is_file()
-        )
+        return folder.is_dir() and is_valid_civitai_archive(folder)
 
     for folder, entry in registered_entries:
         entry_id = str(entry["id"]) if entry.get("id") else None
