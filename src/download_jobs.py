@@ -218,13 +218,13 @@ class DownloadJobManager:
                 if not control.cancel():
                     raise ValueError("The download is finalizing and can no longer be interrupted.")
                 future = self._futures.get(job_id)
-                if future is not None and future.cancel():
+                if future is None or future.cancel():
                     self._futures.pop(job_id, None)
                     self._tasks.pop(job_id, None)
                     job.update({
                         "status": "cancelled",
                         "stage": "cancelled",
-                        "message": "Download cancelled before it started."
+                        "message": "Download cancelled before it started or resumed."
                     })
                 else:
                     job.update({
