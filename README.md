@@ -7,6 +7,9 @@ A Windows desktop application for discovering, downloading, importing, organizin
 - Search Civitai and download model versions, checkpoints, images, and descriptions.
 - Organize downloaded models into a local library and browse their information offline.
 - Register existing LoRA folders without copying, moving, renaming, or modifying source files.
+- Scan managed downloads or user-selected folders, preview duplicates, and report recognized metadata folders that have no checkpoint files.
+- Automatically reconnect missing managed archives only when a unique Civitai model match is found across configured roots.
+- Keep generated pages for registered archives in the application cache so existing source-folder pages are not overwritten.
 - Automatically group checkpoints in model folders and keep loose checkpoint files as separate entries.
 - Search, filter, remove, restore, and bulk-move library entries between franchises.
 - Create and edit franchises, manage aliases, and change franchise types.
@@ -120,6 +123,7 @@ anime-lora-library/
 │   ├── test_api_key_settings.py
 │   ├── test_app_paths.py
 │   ├── test_library_storage.py
+│   ├── test_portable_library.py
 │   └── test_regressions.py
 ├── requirements.txt
 ├── requirements-build.txt
