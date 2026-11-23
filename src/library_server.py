@@ -34,7 +34,7 @@ from library_storage import (
     migrate_library_index, resolve_entry_storage_path, canonical_path,
     scan_import_folder, find_import_duplicates, checkpoint_paths_for_entry,
     find_civitai_asset_duplicates, reconcile_missing_managed_entries,
-    checkpoint_folder_for_entry
+    checkpoint_folder_for_entry, read_model_metadata
 )
 from external_model_page import generate_external_model_page
 
@@ -857,15 +857,7 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
 
         entry_id = str(uuid.uuid4())
         storage_root = Path(candidate["storage_path"]).resolve(strict=True)
-        metadata = {}
-        metadata_path = storage_root / "Metadata.json"
-        if metadata_path.is_file():
-            try:
-                loaded = json.loads(metadata_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    metadata = loaded
-            except (OSError, UnicodeError, json.JSONDecodeError):
-                metadata = {}
+        metadata = read_model_metadata(storage_root)
 
         containing_roots = []
         for managed_root in managed_roots:
@@ -893,7 +885,11 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
                 "storage_type": "managed",
                 "storage_path": str(storage_root),
                 "checkpoint_files": candidate["checkpoint_files"],
-                "civitai_model_id": metadata.get("id"),
+                "civitai_model_id": (
+                    metadata.get("id")
+                    or metadata.get("modelId")
+                    or metadata.get("model_id")
+                ),
                 "page_cache": True
             }
             page_path = PAGE_CACHE_PATH / entry_id / "index.html"
@@ -911,12 +907,20 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
                 "storage_type": "external",
                 "storage_path": str(storage_root),
                 "checkpoint_files": candidate["checkpoint_files"],
-                "civitai_model_id": metadata.get("id"),
+                "civitai_model_id": (
+                    metadata.get("id")
+                    or metadata.get("modelId")
+                    or metadata.get("model_id")
+                ),
                 "metadata": {
                     "name": metadata.get("name", candidate["name"]),
-                    "description": metadata.get("description", ""),
-                    "creator": metadata.get("creator", {}),
-                    "baseModels": metadata.get("baseModels", [])
+                    "description": (
+                        metadata.get("description")
+                        or metadata.get("modelDescription")
+                        or ""
+                    ),
+                    "creator": metadata.get("creator") or metadata.get("author") or {},
+                    "baseModels": metadata.get("baseModels") or metadata.get("base_models") or []
                 }
             }
             page_path = PAGE_CACHE_PATH / entry_id / "index.html"
@@ -1442,7 +1446,11 @@ def restore_character(folder_name, anime_name):
         "folder": stored_folder,
         "storage_type": "managed",
         "storage_path": str(target),
-        "civitai_model_id": metadata.get("id"),
+        "civitai_model_id": (
+                    metadata.get("id")
+                    or metadata.get("modelId")
+                    or metadata.get("model_id")
+                ),
         "checkpoint_files": [
             path.relative_to(target).as_posix()
             for path in sorted((target / "Versions").glob("*/Files/*"))
