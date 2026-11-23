@@ -202,6 +202,7 @@ async function refreshJobs(){
    const status=tr.querySelector('.row-status'),track=tr.querySelector('.progress-track'),fill=tr.querySelector('.progress-fill'),meta=tr.querySelector('.progress-meta');
    const controls=tr.querySelector('.job-controls');
    let label=job.status==='queued'?'Queued':job.status==='running'?(job.stage||'Downloading'):job.status==='paused'?'Paused':job.status==='cancelling'?'Cancelling':job.status==='completed'?'Completed':job.status==='completed_with_errors'?'Completed with errors':job.status==='cancelled'?'Cancelled':job.status==='failed'?'Failed':(job.message||job.status);
+   if(job.status==='completed_with_errors'&&job.result&&job.result.errors)label+=' · '+job.result.errors+' asset error(s)';
    status.textContent=label+(job.error?': '+job.error:'');
    status.className='row-status '+(['failed','completed_with_errors','cancelled'].includes(job.status)?'error':job.status==='completed'?'done':'');
    controls.hidden=['completed','completed_with_errors','failed','cancelled'].includes(job.status);
@@ -220,7 +221,7 @@ async function refreshJobs(){
    }else{
     track.hidden=!['completed','completed_with_errors','failed','cancelled'].includes(job.status);
     fill.classList.remove('indeterminate');fill.style.width=['completed','completed_with_errors'].includes(job.status)?'100%':'0%';
-    meta.textContent=['completed','completed_with_errors'].includes(job.status)?'All assets processed':(job.message||'');
+    meta.textContent=job.status==='completed_with_errors'&&job.result?'Processed with '+(job.result.errors||0)+' asset error(s)':job.status==='completed'?'All assets processed':(job.message||'');
    }
    if(['queued','running','cancelling'].includes(job.status))active=true;
   }catch(_error){active=true}
