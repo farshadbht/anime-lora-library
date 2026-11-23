@@ -125,6 +125,18 @@ def scan_import_folder(folder):
         raise ValueError("Choose an existing folder to scan.")
 
     candidates = []
+    invalid_folders = []
+    recognized_metadata_names = {
+        "metadata.json", "modelinfo.json", "model_info.json",
+        "archiveindex.json", "index.html"
+    }
+
+    def has_recognized_metadata(directory):
+        try:
+            names = {item.name.casefold() for item in Path(directory).iterdir() if item.is_file()}
+        except OSError:
+            return False
+        return bool(names.intersection(recognized_metadata_names))
 
     # A previously downloaded Civitai archive is already one logical model:
     # group checkpoint files across its version subfolders into one entry.
@@ -145,14 +157,37 @@ def scan_import_folder(folder):
                 "checkpoint_count": archive_candidate["file_count"],
                 "total_bytes": archive_candidate["total_bytes"],
                 "candidates": candidates,
+                "invalid_folders": invalid_folders,
+                "invalid_count": len(invalid_folders),
             }
+        invalid_folders.append({
+            "folder": str(root),
+            "name": root.name,
+            "reason": "Recognized Civitai archive metadata was found, but no checkpoint files exist."
+        })
+        return {
+            "root": str(root),
+            "candidate_count": 0,
+            "checkpoint_count": 0,
+            "total_bytes": 0,
+            "candidates": [],
+            "invalid_folders": invalid_folders,
+            "invalid_count": len(invalid_folders),
+        }
+
+    if has_recognized_metadata(root) and not _recursive_checkpoint_files(root):
+        invalid_folders.append({
+            "folder": str(root),
+            "name": root.name,
+            "reason": "Recognized model metadata was found, but no checkpoint files exist."
+        })
 
     # A selected model folder containing only version-named subfolders is
     # grouped as one entry. Root-level loose files remain separate as requested.
     root_direct_files = _checkpoint_files(root)
     root_checkpoint_children = [
         child for child in root.iterdir()
-        if child.is_dir() and _recursive_checkpoint_files(child)
+        if child.is_dir() and not child.is_symlink() and _recursive_checkpoint_files(child)
     ]
     if (
         root_checkpoint_children
@@ -176,7 +211,7 @@ def scan_import_folder(folder):
 
     # A child folder containing one or more checkpoints becomes one entry.
     # Nested folders are scanned independently, so separate models stay separate.
-    for current, directories, _files in os.walk(root):
+    for current, directories, filenames in os.walk(root):
         current_path = Path(current)
         directories[:] = sorted(
             (
@@ -188,6 +223,22 @@ def scan_import_folder(folder):
         )
         if current_path == root:
             continue
+
+        if (
+            {name.casefold() for name in filenames}.intersection(recognized_metadata_names)
+            and not _recursive_checkpoint_files(current_path)
+        ):
+            invalid_folders.append({
+                "folder": str(current_path),
+                "name": current_path.name,
+                "reason": "Recognized model metadata was found, but no checkpoint files exist."
+            })
+            if (
+                (current_path / "Metadata.json").is_file()
+                and (current_path / "ArchiveIndex.json").is_file()
+            ):
+                directories[:] = []
+                continue
 
         # Recognize nested Civitai archives as one model across all versions.
         if (current_path / "Metadata.json").is_file() and (current_path / "ArchiveIndex.json").is_file():
@@ -233,6 +284,8 @@ def scan_import_folder(folder):
         "checkpoint_count": sum(item["file_count"] for item in candidates),
         "total_bytes": sum(item["total_bytes"] for item in candidates),
         "candidates": candidates,
+        "invalid_folders": invalid_folders,
+        "invalid_count": len(invalid_folders),
     }
 
 
