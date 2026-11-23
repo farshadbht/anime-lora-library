@@ -15,12 +15,23 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
 
     model = read_json(root / "Metadata.json")
     archive = read_json(root / "ArchiveIndex.json")
+    if not isinstance(model, dict) or not isinstance(archive, dict):
+        raise ValueError("The model archive metadata is not a valid JSON object.")
+    versions = archive.get("versions", [])
+    if not isinstance(versions, list) or any(
+        not isinstance(version, dict) or version.get("id") is None
+        for version in versions
+    ):
+        raise ValueError("The model archive contains an invalid version list.")
 
-    model_name = model.get("name", "Unknown Model")
+    model_name = str(model.get("name") or "Unknown Model")
     creator = model.get("creator") or {}
-
-    creator_name = creator.get("username", "Unknown Creator")
-    creator_avatar = creator.get("image", "")
+    if isinstance(creator, dict):
+        creator_name = creator.get("username", "Unknown Creator")
+        creator_avatar = creator.get("image", "")
+    else:
+        creator_name = str(creator)
+        creator_avatar = ""
 
     # Build the creator's Civitai profile URL
     creator_url = (
@@ -29,10 +40,14 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
 
     description_path = root / "Description" / "Description.html"
 
-    if description_path.exists():
-        description = description_path.read_text(encoding="utf-8")
-    else:
-        description = "<p>No description available.</p>"
+    try:
+        description = (
+            description_path.read_text(encoding="utf-8")
+            if description_path.is_file()
+            else "<p>No description available.</p>"
+        )
+    except (OSError, UnicodeError):
+        description = "<p>Description could not be read.</p>"
 
     versions_html = []
     gallery_html = []
@@ -40,7 +55,7 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
     for version in archive.get("versions", []):
 
         version_id = version["id"]
-        version_name = version.get("name", "Version")
+        version_name = str(version.get("name") or "Version")
 
         version_folder = root / "Versions" / (
             f"{version_name} [{version_id}]"
@@ -49,9 +64,11 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
         # Load version metadata
         version_metadata_path = version_folder / "VersionMetadata.json"
 
-        if version_metadata_path.exists():
-            version_metadata = read_json(version_metadata_path)
-        else:
+        try:
+            version_metadata = read_json(version_metadata_path) if version_metadata_path.is_file() else {}
+            if not isinstance(version_metadata, dict):
+                version_metadata = {}
+        except (OSError, UnicodeError, json.JSONDecodeError):
             version_metadata = {}
 
         # Extract trigger words
@@ -81,10 +98,13 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
         images_folder = version_folder / "Images"
         metadata_folder = version_folder / "Image_Metadata"
 
-        images = sorted(
-            path for path in images_folder.iterdir()
-            if path.is_file()
-        ) if images_folder.exists() else []
+        try:
+            images = sorted(
+                path for path in images_folder.iterdir()
+                if path.is_file() and not path.is_symlink()
+            ) if images_folder.is_dir() else []
+        except OSError:
+            images = []
 
         image_cards = []
 
@@ -95,10 +115,16 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
 
             metadata = {}
 
-            if metadata_path.exists():
-                metadata = read_json(metadata_path)
+            if metadata_path.is_file():
+                try:
+                    loaded_metadata = read_json(metadata_path)
+                    metadata = loaded_metadata if isinstance(loaded_metadata, dict) else {}
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    metadata = {}
 
             meta = metadata.get("meta") or {}
+            if not isinstance(meta, dict):
+                meta = {}
 
             prompt = html.escape(
                 str(meta.get("prompt") or "Not available")
