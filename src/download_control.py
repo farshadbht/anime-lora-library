@@ -6,6 +6,10 @@ class DownloadCancelled(Exception):
     """Raised when a user cancels a download."""
 
 
+class DownloadNetworkError(RuntimeError):
+    """Raised when repeated network or authentication errors stop a job."""
+
+
 class DownloadControl:
     """Thread-safe control for a single download job."""
 
