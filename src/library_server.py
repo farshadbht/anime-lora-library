@@ -126,7 +126,7 @@ def refresh_offline_pages():
         if LIBRARY_PATH.is_file() else {"anime": []}
     )
 
-    entries_by_path = {}
+    registered_entries = []
     for entry in _library_entries(library):
         if entry.get("storage_type") == "external":
             continue
@@ -134,7 +134,7 @@ def refresh_offline_pages():
             folder = resolve_entry_storage_path(entry, DOWNLOADS).resolve(strict=False)
         except (OSError, ValueError):
             continue
-        entries_by_path[str(folder)] = entry
+        registered_entries.append((folder, entry))
 
     def is_archive(folder):
         return (
@@ -143,8 +143,7 @@ def refresh_offline_pages():
             and (folder / "ArchiveIndex.json").is_file()
         )
 
-    for path_value, entry in entries_by_path.items():
-        folder = Path(path_value)
+    for folder, entry in registered_entries:
         if not is_archive(folder):
             continue
         entry_id = str(entry["id"]) if entry.get("id") else None
