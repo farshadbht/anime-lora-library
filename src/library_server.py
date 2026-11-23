@@ -1757,7 +1757,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     data.get("entry_ids", []),
                     data.get("target_type")
                 )
-            elif route == "/start-download":
+            elif route in ("/start-download", "/add-character"):
                 job_id = DOWNLOAD_JOBS.submit(
                     add_character,
                     data.get("url", "").strip(),
@@ -1776,12 +1776,6 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     data.get("action")
                 )
                 result = {"success": True, "job": job}
-            elif route == "/add-character":
-                result = add_character(
-                    data.get("url", "").strip(),
-                    data.get("anime", "").strip(),
-                    data.get("franchise_type")
-                )
             elif route == "/content-preference":
                 result = update_content_preference(
                     data.get("enabled") is True,
