@@ -218,6 +218,24 @@ class PortableLibraryTests(unittest.TestCase):
             self.assertEqual(repaired, 0)
             self.assertNotIn("storage_path", entry)
 
+    def test_scanner_warns_on_invalid_archive_metadata_but_keeps_checkpoints_importable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "Broken Metadata Archive"
+            files = root / "Versions" / "Version A [11]" / "Files"
+            files.mkdir(parents=True)
+            (files / "model.safetensors").write_bytes(b"weights")
+            (root / "Metadata.json").write_text("{broken", encoding="utf-8")
+            (root / "ArchiveIndex.json").write_text(
+                json.dumps({"versions": []}), encoding="utf-8"
+            )
+
+            result = scan_import_folder(root)
+
+            self.assertEqual(result["candidate_count"], 1)
+            self.assertEqual(result["candidates"][0]["group_kind"], "civitai_archive")
+            self.assertEqual(result["invalid_count"], 1)
+            self.assertIn("metadata is missing or invalid", result["invalid_folders"][0]["reason"])
+
     def test_scanner_reports_recognized_metadata_without_checkpoints(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
