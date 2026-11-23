@@ -244,16 +244,19 @@ def scan_import_folder(folder):
     # A selected model folder containing only version-named subfolders is
     # grouped as one entry. Root-level loose files remain separate as requested.
     root_direct_files = _checkpoint_files(root)
-    root_checkpoint_children = [
-        child for child in root.iterdir()
-        if (
-            child.is_dir()
-            and not child.is_symlink()
-            and not child.name.startswith(".")
-            and child.name.casefold() not in IGNORED_DIRECTORY_NAMES
-            and _recursive_checkpoint_files(child)
-        )
-    ]
+    root_checkpoint_children = sorted(
+        (
+            child for child in root.iterdir()
+            if (
+                child.is_dir()
+                and not child.is_symlink()
+                and not child.name.startswith(".")
+                and child.name.casefold() not in IGNORED_DIRECTORY_NAMES
+                and _recursive_checkpoint_files(child)
+            )
+        ),
+        key=lambda item: item.name.casefold()
+    )
     if (
         root_checkpoint_children
         and all(_is_version_directory(child.name) for child in root_checkpoint_children)
