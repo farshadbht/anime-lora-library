@@ -287,8 +287,10 @@ def extract_character_name(model_name):
 
 
 
-def add_character(url, anime_name, franchise_type=None, progress_callback=None, character_name=None):
+def add_character(url, anime_name, franchise_type=None, progress_callback=None, character_name=None, download_control=None):
     def report(stage, message, **details):
+        if download_control:
+            download_control.checkpoint()
         if progress_callback:
             progress_callback({
                 "stage": stage,
@@ -437,7 +439,8 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None, 
             version,
             version_folder,
             download_options=download_options,
-            progress_callback=progress_callback
+            progress_callback=progress_callback,
+            download_control=download_control
         )
         results["version_id"] = version.get("id")
         results["version_name"] = version.get("name")
@@ -448,6 +451,10 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None, 
         root, all_results, download_options,
         selected_version_id=selected_version_id
     )
+
+    # Cancellation is still safe until the model is registered in the library.
+    if download_control:
+        download_control.checkpoint()
 
     # Generate the character's offline page with a stable library entry ID.
     library_entry_id = str(uuid.uuid4())
@@ -501,6 +508,9 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None, 
             if path.is_file()
         ]
     })
+
+    if download_control:
+        download_control.checkpoint()
 
     LIBRARY_PATH.write_text(
         json.dumps(library, indent=4, ensure_ascii=False),
@@ -1670,6 +1680,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
         if route not in (
             "/add-character",
             "/start-download",
+            "/download-control",
             "/search-models",
             "/model-previews",
             "/content-preference",
@@ -1748,6 +1759,12 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     "job_id": job_id,
                     "message": "Download job queued."
                 }
+            elif route == "/download-control":
+                job = DOWNLOAD_JOBS.control(
+                    data.get("job_id"),
+                    data.get("action")
+                )
+                result = {"success": True, "job": job}
             elif route == "/add-character":
                 result = add_character(
                     data.get("url", "").strip(),
