@@ -128,7 +128,10 @@ class DownloadProgressCallbackTests(unittest.TestCase):
             self.assertTrue(pause_requested.wait(5))
             deadline = time.monotonic() + 5
             partial = destination.with_name(destination.name + ".part")
-            while not partial.exists() and time.monotonic() < deadline:
+            while (
+                (not partial.exists() or partial.stat().st_size < 3)
+                and time.monotonic() < deadline
+            ):
                 time.sleep(0.01)
             self.assertEqual(partial.read_bytes(), b"abc")
             control.resume()
