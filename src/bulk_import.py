@@ -218,7 +218,7 @@ async function refreshJobs(){
     const eta=job.eta_seconds!=null?'ETA '+formatEta(job.eta_seconds):'';
     meta.textContent=[job.asset_name||job.message,bytes,pct!=null?Number(pct).toFixed(1)+'%':'',speed,eta].filter(Boolean).join(' · ');
    }else{
-    track.hidden=job.status!=='completed'&&job.status!=='failed';
+    track.hidden=!['completed','completed_with_errors','failed','cancelled'].includes(job.status);
     fill.classList.remove('indeterminate');fill.style.width=['completed','completed_with_errors'].includes(job.status)?'100%':'0%';
     meta.textContent=['completed','completed_with_errors'].includes(job.status)?'All assets processed':(job.message||'');
    }
