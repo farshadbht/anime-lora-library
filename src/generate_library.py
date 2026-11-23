@@ -58,7 +58,7 @@ def character_file_url(character, path):
     ):
         root = character_folder(character)
         relative = Path(path).resolve(strict=False).relative_to(root)
-        return "/library-files/" + quote(str(character.get("id", ""))) + "/" + "/".join(
+        return "/library-files/" + quote(str(character.get("id") or "")) + "/" + "/".join(
             quote(part) for part in relative.parts
         )
     return "/downloads/" + local_url(Path(path).relative_to(ROOT))
