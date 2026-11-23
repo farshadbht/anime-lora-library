@@ -81,9 +81,11 @@ class DownloadJobManager:
                 return
             job.update(values)
             status = job.get("status")
-            job["can_pause"] = status in {"queued", "running", "pausing"}
-            job["can_resume"] = status == "paused"
-            job["can_cancel"] = status not in _TERMINAL_STATES
+            control = self._controls.get(job_id)
+            sealed = bool(control and control.sealed)
+            job["can_pause"] = not sealed and status in {"queued", "running", "pausing"}
+            job["can_resume"] = not sealed and status == "paused"
+            job["can_cancel"] = not sealed and status not in _TERMINAL_STATES
             downloaded = job.get("downloaded_bytes")
             total = job.get("total_bytes")
             if isinstance(downloaded, (int, float)) and isinstance(total, (int, float)) and total > 0:
