@@ -13,6 +13,7 @@ class DownloadControl:
         self._condition = Condition()
         self._paused = False
         self._cancelled = False
+        self._sealed = False
 
     @property
     def pause_requested(self):
@@ -26,7 +27,7 @@ class DownloadControl:
 
     def pause(self):
         with self._condition:
-            if self._cancelled:
+            if self._cancelled or self._sealed:
                 return False
             self._paused = True
             self._condition.notify_all()
@@ -34,7 +35,7 @@ class DownloadControl:
 
     def resume(self):
         with self._condition:
-            if self._cancelled:
+            if self._cancelled or self._sealed:
                 return False
             self._paused = False
             self._condition.notify_all()
@@ -42,6 +43,8 @@ class DownloadControl:
 
     def cancel(self):
         with self._condition:
+            if self._sealed:
+                return False
             self._cancelled = True
             self._paused = False
             self._condition.notify_all()
