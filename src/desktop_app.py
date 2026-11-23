@@ -1,8 +1,9 @@
 from pathlib import Path
+import json
 import os
-import socket
 import sys
 import threading
+from urllib.request import urlopen
 
 import webview
 
@@ -32,10 +33,18 @@ LIBRARY_URL = f"http://{HOST}:{PORT}/downloads/index.html"
 
 
 def server_already_running():
+    """Reuse the port only when it serves this application's local API."""
     try:
-        with socket.create_connection((HOST, PORT), timeout=0.5):
-            return True
-    except OSError:
+        with urlopen(f"http://{HOST}:{PORT}/app-settings", timeout=0.5) as response:
+            if response.status != 200:
+                return False
+            payload = json.loads(response.read().decode("utf-8"))
+            return (
+                isinstance(payload, dict)
+                and payload.get("success") is True
+                and isinstance(payload.get("download_directory"), str)
+            )
+    except (OSError, ValueError, UnicodeError):
         return False
 
 
@@ -71,10 +80,16 @@ def main():
 
         from http.server import ThreadingHTTPServer
 
-        server = ThreadingHTTPServer(
-            (HOST, PORT),
-            library_server.LibraryHandler
-        )
+        try:
+            server = ThreadingHTTPServer(
+                (HOST, PORT),
+                library_server.LibraryHandler
+            )
+        except OSError as error:
+            raise RuntimeError(
+                f"Cannot start Anime LoRA Library because {HOST}:{PORT} is already in use "
+                "by another application."
+            ) from error
 
         server_thread = threading.Thread(
             target=server.serve_forever,
