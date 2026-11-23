@@ -341,9 +341,15 @@ def scan_import_folder(folder):
             version_children
             and all(_is_version_directory(child.name) for child in version_children)
         ):
-            grouped_files = _recursive_checkpoint_files(current_path)
+            grouped_files = [
+                file_path
+                for child in version_children
+                for file_path in _recursive_checkpoint_files(child)
+            ]
             if grouped_files:
                 candidates.append(_candidate(root, current_path, grouped_files, "model_folder"))
+                for file_path in files:
+                    candidates.append(_candidate(root, current_path, [file_path], "loose_file"))
                 directories[:] = []
                 continue
         if files:
