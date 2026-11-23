@@ -35,7 +35,7 @@ button.danger{background:#442d32;border-color:#70464d;color:#f0c5c5}
 .fill.indeterminate{width:30%;animation:slide 1.2s ease-in-out infinite alternate}
 @keyframes slide{from{transform:translateX(0)}to{transform:translateX(230%)}}
 .details{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;color:#999;font-size:10px;line-height:1.5}
-.controls{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+.controls{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.asset-errors{margin-top:10px;color:#e6a0a0;font-size:11px;line-height:1.5}.asset-errors summary{cursor:pointer}.asset-errors ul{margin:7px 0 0;padding-left:20px}.asset-errors li{margin:4px 0;overflow-wrap:anywhere}
 .empty{padding:35px 20px;text-align:center;color:#999;background:#22222b;border:1px dashed #494956;border-radius:9px}
 .error{color:#e6a0a0;font-size:11px;margin:12px 0}
 @media(max-width:560px){.job-head{align-items:flex-start;flex-direction:column}.stats{width:100%;margin-left:0}}
@@ -118,6 +118,13 @@ function renderJob(job){
  if(job.version_total)info.push('Version: '+(job.version_index||1)+' / '+job.version_total);
  if(job.result&&job.result.errors)info.push('Asset errors: '+job.result.errors);
  details.textContent=info.join(' · ');card.append(details);
+ if(job.result&&Array.isArray(job.result.error_details)&&job.result.error_details.length){
+  const errors=document.createElement('details');errors.className='asset-errors';
+  const summary=document.createElement('summary');summary.textContent=job.result.error_details.length+' asset error(s) · View details';
+  const list=document.createElement('ul');
+  job.result.error_details.forEach(message=>{const item=document.createElement('li');item.textContent=message;list.appendChild(item);});
+  errors.append(summary,list);card.append(errors);
+ }
  const actions=document.createElement('div');actions.className='controls';
  if(job.can_pause)addAction(actions,job,'pause','Pause');
  if(job.can_resume)addAction(actions,job,'resume','Resume');
