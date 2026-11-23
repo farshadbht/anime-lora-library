@@ -337,6 +337,33 @@ class DownloadJobManagerTests(unittest.TestCase):
         self.assertIn(resumed["status"], {"queued", "running"})
         self.assertTrue(second_ran.wait(5))
 
+    def test_paused_queued_job_can_be_cancelled_immediately(self):
+        manager = DownloadJobManager(max_workers=1)
+        release_first = Event()
+        second_ran = Event()
+
+        def blocking_worker(progress_callback):
+            release_first.wait(5)
+            return {"success": True}
+
+        def second_worker(progress_callback):
+            second_ran.set()
+            return {"success": True}
+
+        first_id = manager.submit(blocking_worker)
+        deadline = time.monotonic() + 5
+        while manager.get(first_id)["status"] != "running":
+            if time.monotonic() >= deadline:
+                self.fail("First job did not start.")
+            time.sleep(0.01)
+
+        second_id = manager.submit(second_worker)
+        manager.control(second_id, "pause")
+        cancelled = manager.control(second_id, "cancel")
+        self.assertEqual(cancelled["status"], "cancelled")
+        release_first.set()
+        self.assertFalse(second_ran.wait(0.1))
+
     def test_running_job_can_be_cancelled(self):
         manager = DownloadJobManager(max_workers=1)
         started = Event()
