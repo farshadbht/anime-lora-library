@@ -141,7 +141,10 @@ def _candidate(root, model_folder, files, group_kind):
         name = Path(model_folder).name or Path(root).name
         storage_path = Path(model_folder).resolve(strict=True)
 
-    metadata_name = read_model_metadata(storage_path).get("name")
+    metadata_name = (
+        read_model_metadata(storage_path).get("name")
+        if group_kind != "loose_file" else None
+    )
     if metadata_name:
         normalized_name = str(metadata_name).split("/", 1)[0].strip()
         if normalized_name:
@@ -249,14 +252,21 @@ def scan_import_folder(folder):
         root_checkpoint_children
         and all(_is_version_directory(child.name) for child in root_checkpoint_children)
     ):
-        version_files = _recursive_checkpoint_files(root)
+        version_files = [
+            file_path
+            for child in root_checkpoint_children
+            for file_path in _recursive_checkpoint_files(child)
+        ]
         if version_files:
             candidates.append(_candidate(root, root, version_files, "model_folder"))
+            for file_path in root_direct_files:
+                candidates.append(_candidate(root, root, [file_path], "loose_file"))
+            candidates.sort(key=lambda item: (item["name"].casefold(), item["candidate_key"]))
             return {
                 "root": str(root),
-                "candidate_count": 1,
-                "checkpoint_count": len(version_files),
-                "total_bytes": candidates[0]["total_bytes"],
+                "candidate_count": len(candidates),
+                "checkpoint_count": sum(item["file_count"] for item in candidates),
+                "total_bytes": sum(item["total_bytes"] for item in candidates),
                 "candidates": candidates,
                 "invalid_folders": invalid_folders,
                 "invalid_count": len(invalid_folders),
