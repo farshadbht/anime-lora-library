@@ -900,8 +900,9 @@ scanImportButton.addEventListener("click",async()=>{
  const result=await response.json();if(!response.ok||!result.candidates)throw new Error(result.error||"Folder scan failed.");
  importCandidates=result.candidates;
  const invalidFolders=result.invalid_folders||[];
+ const warnings=result.warnings||[];
  const duplicateCount=importCandidates.filter(candidate=>candidate.is_duplicate).length;
- importStatus.textContent=importCandidates.length+" model candidate(s), "+result.checkpoint_count+" checkpoint file(s), "+formatBytes(result.total_bytes)+", "+duplicateCount+" duplicate(s), "+invalidFolders.length+" invalid folder(s).";
+ importStatus.textContent=importCandidates.length+" model candidate(s), "+result.checkpoint_count+" checkpoint file(s), "+formatBytes(result.total_bytes)+", "+duplicateCount+" duplicate(s), "+invalidFolders.length+" invalid folder(s), "+warnings.length+" metadata warning(s).";
  importCandidates.forEach(candidate=>{
   const label=document.createElement("label");label.className="import-candidate"+(candidate.is_duplicate?" duplicate":"");
   const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.value=candidate.candidate_key;checkbox.checked=!candidate.is_duplicate;checkbox.disabled=candidate.is_duplicate;
@@ -917,6 +918,13 @@ scanImportButton.addEventListener("click",async()=>{
   const main=document.createElement("span");main.className="import-candidate-main";
   const title=document.createElement("strong");title.textContent=folder.name||folder.folder||"Unrecognized folder";
   const detail=document.createElement("small");detail.textContent=folder.reason||"No usable checkpoint files were found.";
+  main.append(title,detail);item.appendChild(main);importList.appendChild(item);
+ });
+ warnings.forEach(warning=>{
+  const item=document.createElement("div");item.className="import-candidate";
+  const main=document.createElement("span");main.className="import-candidate-main";
+  const title=document.createElement("strong");title.textContent="Metadata warning: "+(warning.name||warning.folder||"Model folder");
+  const detail=document.createElement("small");detail.textContent=warning.reason||"Some metadata could not be read.";
   main.append(title,detail);item.appendChild(main);importList.appendChild(item);
  });
  importFooter.hidden=!importCandidates.some(candidate=>!candidate.is_duplicate);
