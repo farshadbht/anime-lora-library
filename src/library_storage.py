@@ -224,6 +224,8 @@ def scan_import_folder(folder):
                 "checkpoint_count": len(version_files),
                 "total_bytes": candidates[0]["total_bytes"],
                 "candidates": candidates,
+                "invalid_folders": invalid_folders,
+                "invalid_count": len(invalid_folders),
             }
 
     # Files placed directly in the selected folder are treated individually,
