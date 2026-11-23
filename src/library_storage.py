@@ -47,6 +47,22 @@ def read_model_metadata(directory):
     return combined
 
 
+def is_valid_civitai_archive(directory):
+    """Return whether a folder has readable Civitai archive metadata objects."""
+    root = Path(directory)
+    for filename in ("Metadata.json", "ArchiveIndex.json"):
+        path = root / filename
+        if not path.is_file():
+            return False
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+    return True
+
+
 def _is_version_directory(name):
     return bool(re.match(
         r"^(?:v(?:ersion)?[\s._-]*\d+|version[\s._-]*.+|epoch[\s._-]*\d+|checkpoint[\s._-]*\d+)$",
@@ -169,12 +185,15 @@ def scan_import_folder(folder):
         archive_files = _recursive_checkpoint_files(root)
         if archive_files:
             archive_candidate = _candidate(root, root, archive_files, "civitai_archive")
-            try:
-                metadata = json.loads((root / "Metadata.json").read_text(encoding="utf-8"))
-                if isinstance(metadata, dict) and metadata.get("name"):
-                    archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
-            except (OSError, UnicodeError, json.JSONDecodeError):
-                pass
+            metadata = read_model_metadata(root)
+            if metadata.get("name"):
+                archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
+            if not is_valid_civitai_archive(root):
+                invalid_folders.append({
+                    "folder": str(root),
+                    "name": root.name,
+                    "reason": "Checkpoint files were found, but Civitai archive metadata is missing or invalid."
+                })
             candidates.append(archive_candidate)
             return {
                 "root": str(root),
@@ -275,14 +294,15 @@ def scan_import_folder(folder):
                 archive_candidate = _candidate(
                     root, current_path, archive_files, "civitai_archive"
                 )
-                try:
-                    metadata = json.loads(
-                        (current_path / "Metadata.json").read_text(encoding="utf-8")
-                    )
-                    if isinstance(metadata, dict) and metadata.get("name"):
-                        archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
-                except (OSError, UnicodeError, json.JSONDecodeError):
-                    pass
+                metadata = read_model_metadata(current_path)
+                if metadata.get("name"):
+                    archive_candidate["name"] = str(metadata["name"]).split("/", 1)[0].strip()
+                if not is_valid_civitai_archive(current_path):
+                    invalid_folders.append({
+                        "folder": str(current_path),
+                        "name": current_path.name,
+                        "reason": "Checkpoint files were found, but Civitai archive metadata is missing or invalid."
+                    })
                 candidates.append(archive_candidate)
                 directories[:] = []
                 continue
