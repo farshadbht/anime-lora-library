@@ -2,6 +2,16 @@ name: Windows Installer Build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/portable-library-bulk-import
+    paths:
+      - ".github/workflows/windows-installer-build.yml"
+      - "installer/**"
+      - "scripts/build_windows.ps1"
+      - "src/**"
+      - "requirements*.txt"
+      - "pyproject.toml"
 
 permissions:
   contents: read
