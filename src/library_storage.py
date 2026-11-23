@@ -42,7 +42,8 @@ def read_model_metadata(directory):
             continue
         if isinstance(payload, dict):
             for key, value in payload.items():
-                combined.setdefault(key, value)
+                if key not in combined or combined[key] in (None, "", [], {}):
+                    combined[key] = value
     return combined
 
 
