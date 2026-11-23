@@ -64,8 +64,9 @@ function parseTitle(title){
 }
 function addEntry(url,title,category){
   if(!/^https:\/\/(www\.)?civitai\.(com|red)\/models\/\d+/i.test(url))return;
-  const parsed=parseTitle(title||'');
-  entries.push({url,title:title||url,character:parsed.character,alternate:parsed.alternate,tag:parsed.tag,category:category||'Uncategorized',selected:true,status:'Ready'});
+  const isUrlTitle=!title||/^https?:\/\//i.test(title.trim());
+  const parsed=parseTitle(isUrlTitle?'':title);
+  entries.push({url,title:title||url,character:isUrlTitle?'':parsed.character,alternate:parsed.alternate,tag:parsed.tag,category:category||'Uncategorized',selected:true,status:'Ready',jobId:null});
 }
 function parseBookmarks(html){
   const doc=new DOMParser().parseFromString(html,'text/html');entries=[];
@@ -94,6 +95,7 @@ function render(){
     const values=[e.character,e.category];
     tr.innerHTML='<td><input type="checkbox" class="pick" checked></td><td><input class="character"></td><td><input class="category"></td><td><div class="small"></div><a target="_blank" rel="noopener noreferrer"></a><div class="small alt"></div></td><td class="row-status">Ready</td>';
     tr.querySelector('.character').value=e.character;
+    tr.querySelector('.character').placeholder='Auto-detect from Civitai title';
     tr.querySelector('.category').value=e.category;
     tr.querySelector('td .small').textContent=e.title+(e.tag?' · '+e.tag:'');
     const a=tr.querySelector('a');a.href=e.url;a.textContent=e.url;
@@ -111,20 +113,35 @@ $('parse-file').onclick=async()=>{
 $('parse-links').onclick=()=>{parsePasted();$('status').textContent=entries.length+' Civitai link(s) found.'};
 $('clear').onclick=()=>{entries=[];$('rows').innerHTML='';$('preview').hidden=true;$('status').textContent='';$('paste').value='';$('file').value=''};
 $('all').onchange=()=>document.querySelectorAll('.pick').forEach(x=>x.checked=$('all').checked);
+async function refreshJobs(){
+ let active=false;
+ for(const tr of [...$('rows').children]){
+  const e=entries[Number(tr.dataset.index)];if(!e.jobId)continue;
+  try{
+   const response=await fetch('/download-status?job_id='+encodeURIComponent(e.jobId));
+   const payload=await response.json();if(!response.ok||!payload.job)continue;
+   const job=payload.job,status=tr.querySelector('.row-status');
+   status.textContent=job.status==='queued'?'Queued':job.status==='running'?(job.stage||'Downloading')+': '+(job.message||'')+' '+(job.asset_progress_percent!=null?job.asset_progress_percent+'%':''):job.status==='completed'?'Completed':job.status==='failed'?'Failed: '+(job.error||''):(job.message||job.status);
+   status.className='row-status '+(job.status==='failed'?'error':job.status==='completed'?'done':'');
+   if(job.status==='queued'||job.status==='running')active=true;
+  }catch(_error){active=true}
+ }
+ if(active)window.setTimeout(refreshJobs,1200);
+}
 $('queue').onclick=async()=>{
  const trs=[...$('rows').children];const selected=trs.filter(tr=>tr.querySelector('.pick').checked);
  if(!selected.length)return;
  $('queue').disabled=true;let queued=0;
  for(const tr of selected){
   const e=entries[Number(tr.dataset.index)],character=tr.querySelector('.character').value.trim(),anime=tr.querySelector('.category').value.trim(),status=tr.querySelector('.row-status');
-  if(!character||!anime){status.textContent='Missing character/category';status.className='row-status error';continue;}
+  if(!anime){status.textContent='Missing category';status.className='row-status error';continue;}
   status.textContent='Submitting…';
   try{
-   const response=await fetch('/start-download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:e.url,anime,character_name:character,franchise_type:'Anime / Manga'})});
+   const response=await fetch('/start-download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:e.url,anime,character_name:character||null,franchise_type:'Anime / Manga'})});
    const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||'Could not queue');
-   queued++;status.textContent='Queued · '+result.job_id;status.className='row-status done';
+   queued++;e.jobId=result.job_id;status.textContent='Queued · '+result.job_id;status.className='row-status done';
   }catch(err){status.textContent='Error: '+err.message;status.className='row-status error'}
  }
- $('queue').disabled=false;$('status').textContent=queued+' download(s) queued. Downloads run one at a time in the background; check the main library download status for progress.';
+ $('queue').disabled=false;$('status').textContent=queued+' download(s) queued. Progress will update in this table.';if(queued)refreshJobs();
 };
 </script></body></html>'''
