@@ -261,16 +261,9 @@ def scan_import_folder(folder):
         root_checkpoint_children
         and all(_is_version_directory(child.name) for child in root_checkpoint_children)
     ):
-        version_files = [
-            file_path
-            for child in root_checkpoint_children
-            for file_path in _recursive_checkpoint_files(child)
-        ]
+        version_files = _recursive_checkpoint_files(root)
         if version_files:
             candidates.append(_candidate(root, root, version_files, "model_folder"))
-            for file_path in root_direct_files:
-                candidates.append(_candidate(root, root, [file_path], "loose_file"))
-            candidates.sort(key=lambda item: (item["name"].casefold(), item["candidate_key"]))
             return {
                 "root": str(root),
                 "candidate_count": len(candidates),
@@ -350,15 +343,9 @@ def scan_import_folder(folder):
             version_children
             and all(_is_version_directory(child.name) for child in version_children)
         ):
-            grouped_files = [
-                file_path
-                for child in version_children
-                for file_path in _recursive_checkpoint_files(child)
-            ]
+            grouped_files = _recursive_checkpoint_files(current_path)
             if grouped_files:
                 candidates.append(_candidate(root, current_path, grouped_files, "model_folder"))
-                for file_path in files:
-                    candidates.append(_candidate(root, current_path, [file_path], "loose_file"))
                 directories[:] = []
                 continue
         if files:
