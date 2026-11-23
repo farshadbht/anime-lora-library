@@ -134,6 +134,34 @@ class PortableLibraryTests(unittest.TestCase):
             self.assertTrue(first_archive.is_dir())
             self.assertTrue(second_archive.is_dir())
 
+    def test_version_id_disambiguates_duplicate_model_archives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            first_root = Path(temporary) / "first"
+            second_root = Path(temporary) / "second"
+            first_root.mkdir()
+            second_root.mkdir()
+            matching_archive, _ = self._make_archive(first_root, version_id=456)
+            self._make_archive(second_root, version_id=999)
+            entry = {
+                "id": "entry-version-match",
+                "folder": "old-folder",
+                "storage_type": "managed",
+                "storage_path": str(Path(temporary) / "old-pc" / "archive"),
+                "civitai_model_id": 123,
+                "checkpoint_files": [
+                    "Versions/Version Name [456]/Files/sample.safetensors"
+                ]
+            }
+            library = {"anime": [{"name": "Example", "characters": [entry]}]}
+
+            repaired = reconcile_missing_managed_entries(
+                library, [first_root, second_root]
+            )
+
+            self.assertEqual(repaired, 1)
+            self.assertEqual(Path(entry["storage_path"]), matching_archive.resolve())
+            self.assertEqual(entry["folder"], "Renamed Archive Folder")
+
     def test_relative_legacy_folder_reconnects_to_unique_secondary_managed_root(self):
         with tempfile.TemporaryDirectory() as temporary:
             first_root = Path(temporary) / "first"
