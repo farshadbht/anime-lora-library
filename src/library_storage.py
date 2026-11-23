@@ -242,6 +242,7 @@ def scan_import_folder(folder):
                 name for name in directories
                 if name.casefold() not in IGNORED_DIRECTORY_NAMES
                 and not name.startswith(".")
+                and not (current_path / name).is_symlink()
             ),
             key=str.casefold
         )
