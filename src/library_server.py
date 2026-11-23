@@ -853,11 +853,6 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
     for candidate in candidates:
         key = candidate["candidate_key"]
         if key in duplicates:
-            skipped.append({
-                "name": candidate["name"],
-                "reason": "Duplicate detected",
-                "matches": duplicates[key]
-            })
             continue
 
         entry_id = str(uuid.uuid4())
