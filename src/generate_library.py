@@ -36,7 +36,8 @@ def _entry_is_inside_download_root(character):
 
 
 def character_page_url(character):
-    entry_id = quote(str(character.get("id", "")))
+    raw_entry_id = character.get("id")
+    entry_id = quote(str(raw_entry_id)) if raw_entry_id else ""
     if entry_id and (
         character.get("storage_type") == "external"
         or character.get("page_cache")
