@@ -571,61 +571,89 @@ def reconcile_missing_managed_entries(library, managed_roots):
         for entry in franchise.get("characters", []):
             if entry.get("storage_type") == "external":
                 continue
-            # Relative legacy folder names may belong to any configured root.
-            # Treat the entry as present if it resolves in at least one root.
+
             stored_path = entry.get("storage_path")
+            stored_candidate = (
+                Path(stored_path).expanduser()
+                if isinstance(stored_path, str) and stored_path.strip()
+                else None
+            )
+            if stored_candidate is not None and stored_candidate.is_absolute():
+                if stored_candidate.is_dir():
+                    continue
+
+            selected = None
             folder_value = entry.get("folder")
-            existing_locations = []
-            if isinstance(stored_path, str) and stored_path.strip():
-                stored_candidate = Path(stored_path).expanduser()
-                if stored_candidate.is_absolute() and stored_candidate.is_dir():
-                    existing_locations.append(stored_candidate.resolve(strict=False))
-            elif isinstance(folder_value, str) and folder_value.strip():
+            if isinstance(folder_value, str) and folder_value.strip():
                 folder_candidate = Path(folder_value).expanduser()
                 if folder_candidate.is_absolute():
                     if folder_candidate.is_dir():
-                        existing_locations.append(folder_candidate.resolve(strict=False))
+                        continue
                 else:
+                    existing_locations = []
                     for managed_root in roots:
                         candidate_path = (managed_root / folder_candidate).resolve(strict=False)
                         if candidate_path.is_dir():
-                            existing_locations.append(candidate_path)
-            if existing_locations:
-                continue
+                            existing_locations.append((managed_root, candidate_path))
 
-            metadata = entry.get("metadata")
-            metadata = metadata if isinstance(metadata, dict) else {}
-            model_id = entry.get("civitai_model_id") or metadata.get("id")
-            if model_id is None:
-                continue
-
-            matches = sorted(
-                {
-                    path
-                    for _candidate_root, path in locations_by_model_id.get(
-                        str(model_id).strip(), []
+                    current_root_match = next(
+                        (
+                            location for location in existing_locations
+                            if location[0] == roots[0]
+                        ),
+                        None
                     )
-                },
-                key=lambda item: str(item).casefold()
-            )
-            # Overlapping configured roots may discover the same physical path.
-            # Deduplicate that path, but never choose between distinct copies.
-            if len(matches) != 1:
-                continue
+                    stale_absolute_path = (
+                        stored_candidate is not None and stored_candidate.is_absolute()
+                    )
+                    if current_root_match is not None:
+                        if stale_absolute_path:
+                            selected = current_root_match
+                        else:
+                            # The active download root already resolves this legacy entry.
+                            continue
+                    elif len(existing_locations) == 1:
+                        # A unique match in another configured managed root is safe to adopt.
+                        selected = existing_locations[0]
+                    elif len(existing_locations) > 1:
+                        # Multiple copies share this relative folder name; do not guess.
+                        continue
 
-            target = matches[0]
-            containing_roots = []
-            for candidate_root in roots:
-                try:
-                    target.relative_to(candidate_root)
-                    containing_roots.append(candidate_root)
-                except ValueError:
+            if selected is None:
+                metadata = entry.get("metadata")
+                metadata = metadata if isinstance(metadata, dict) else {}
+                model_id = entry.get("civitai_model_id") or metadata.get("id")
+                if model_id is None:
                     continue
-            if not containing_roots:
-                continue
-            # Prefer the most specific configured root so the stored relative
-            # folder remains meaningful when roots overlap.
-            root = max(containing_roots, key=lambda item: len(item.parts))
+
+                matches = sorted(
+                    {
+                        path
+                        for _candidate_root, path in locations_by_model_id.get(
+                            str(model_id).strip(), []
+                        )
+                    },
+                    key=lambda item: str(item).casefold()
+                )
+                # Overlapping configured roots may discover the same physical path.
+                # Deduplicate that path, but never choose between distinct copies.
+                if len(matches) != 1:
+                    continue
+
+                target = matches[0]
+                containing_roots = []
+                for candidate_root in roots:
+                    try:
+                        target.relative_to(candidate_root)
+                        containing_roots.append(candidate_root)
+                    except ValueError:
+                        continue
+                if not containing_roots:
+                    continue
+                root = max(containing_roots, key=lambda item: len(item.parts))
+                selected = (root, target)
+
+            root, target = selected
             try:
                 relative = target.relative_to(root)
             except ValueError:
@@ -650,12 +678,10 @@ def reconcile_missing_managed_entries(library, managed_roots):
                     if candidate.is_file() and candidate.suffix.casefold() in CHECKPOINT_EXTENSIONS:
                         valid_stored.append(value)
             if not valid_stored:
-                discovered = sorted(
-                    (path for path in target.rglob("*")
-                     if path.is_file() and path.suffix.casefold() in CHECKPOINT_EXTENSIONS),
-                    key=lambda item: str(item).casefold()
-                )
-                entry["checkpoint_files"] = [path.relative_to(target).as_posix() for path in discovered]
+                discovered = _recursive_checkpoint_files(target)
+                entry["checkpoint_files"] = [
+                    path.relative_to(target).as_posix() for path in discovered
+                ]
             else:
                 entry["checkpoint_files"] = valid_stored
             repaired += 1
