@@ -543,6 +543,11 @@ def add_character(url, anime_name, franchise_type=None, progress_callback=None, 
         "files_already_present": total_files_present,
         "images_already_present": total_images_present,
         "errors": total_errors,
+        "error_details": [
+            error
+            for item in all_results
+            for error in item.get("errors", [])
+        ],
         "files_skipped": sum(item["files_skipped"] for item in all_results),
         "images_skipped": sum(item["images_skipped"] for item in all_results),
         "download_options": download_options,
