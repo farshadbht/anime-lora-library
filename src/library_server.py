@@ -864,7 +864,7 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
                 loaded = json.loads(metadata_path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     metadata = loaded
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeError, json.JSONDecodeError):
                 metadata = {}
 
         containing_roots = []
