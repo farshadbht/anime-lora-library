@@ -34,7 +34,8 @@ from library_storage import (
     migrate_library_index, resolve_entry_storage_path, canonical_path,
     scan_import_folder, find_import_duplicates, checkpoint_paths_for_entry,
     find_civitai_asset_duplicates, reconcile_missing_managed_entries,
-    checkpoint_folder_for_entry, read_model_metadata
+    checkpoint_folder_for_entry, read_model_metadata,
+    is_valid_civitai_archive
 )
 from external_model_page import generate_external_model_page
 
@@ -849,8 +850,7 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
         )
         is_managed_archive = (
             managed_root is not None
-            and (storage_root / "Metadata.json").is_file()
-            and (storage_root / "ArchiveIndex.json").is_file()
+            and is_valid_civitai_archive(storage_root)
         )
 
         if is_managed_archive:
