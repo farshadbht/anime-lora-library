@@ -115,6 +115,12 @@ def _candidate(root, model_folder, files, group_kind):
         name = Path(model_folder).name or Path(root).name
         storage_path = Path(model_folder).resolve(strict=True)
 
+    metadata_name = read_model_metadata(storage_path).get("name")
+    if metadata_name:
+        normalized_name = str(metadata_name).split("/", 1)[0].strip()
+        if normalized_name:
+            name = normalized_name
+
     return {
         "candidate_key": key,
         "name": name,
