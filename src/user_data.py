@@ -60,10 +60,10 @@ def _merge_root(source, target):
 
 def prepare_user_data(install_root):
     local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")).resolve()
-    root = Path(os.environ.get("ANIME_LORA_HOME", local / "Anime LoRA Library")).resolve()
+    root = Path(os.environ.get("ANIME_LORA_DATA", local / "Anime LoRA Library")).resolve()
     root.mkdir(parents=True, exist_ok=True)
     for source in (install_root, local / "Programs" / "Anime LoRA Library",
                    Path("C:/CivitaiDownloader"), Path.home() / "CivitaiDownloader"):
         _merge_root(source, root)
-    os.environ["ANIME_LORA_HOME"] = str(root)
+    os.environ["ANIME_LORA_DATA"] = str(root)
     return root
