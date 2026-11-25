@@ -111,7 +111,7 @@ def initialize_application(window):
                 library_server.LibraryHandler
             )
             server_thread = threading.Thread(
-                target=server.serve_forever,
+                target=OWNED_SERVER.serve_forever,
                 daemon=True,
                 name="anime-lora-library-server"
             )
