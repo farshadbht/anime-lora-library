@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from src.api import CivitaiAPI
 from src.library_server import _civitai_preview_url, _civitai_preview_urls
 from src import library_server as library_server_module
+from src.user_data import prepare_user_data
 from src.franchise_catalog import add_franchise, find_franchise, load_catalog
 from src.downloader import (
     _model_file_destination,
@@ -62,6 +63,42 @@ class LibraryRecoveryTests(unittest.TestCase):
             self.assertEqual(second, 0)
             self.assertEqual(saved["anime"][0]["name"], "Recovered LoRAs")
             self.assertEqual(saved["anime"][0]["characters"][0]["folder"], "ユキ Character")
+
+
+class UserDataMigrationTests(unittest.TestCase):
+    def test_prepare_user_data_migrates_old_install_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            local_app_data = root / "LocalAppData"
+            old_install = root / "OldInstall"
+            old_downloads = old_install / "downloads"
+            old_downloads.mkdir(parents=True)
+            (old_install / "config").mkdir()
+            (old_install / "config" / "settings.json").write_text(
+                json.dumps({"api_key": "legacy"}), encoding="utf-8"
+            )
+            archive = old_downloads / "Existing LoRA"
+            archive.mkdir()
+            (archive / "Metadata.json").write_text(
+                json.dumps({"id": 42, "name": "Existing LoRA"}, ensure_ascii=False),
+                encoding="utf-8"
+            )
+            (old_downloads / "library.json").write_text(
+                json.dumps({"anime": [{"name": "Example", "characters": [
+                    {"name": "Existing LoRA", "folder": "Existing LoRA"}
+                ]}]}), encoding="utf-8"
+            )
+
+            with patch.dict("os.environ", {"LOCALAPPDATA": str(local_app_data)}, clear=False):
+                data_root = prepare_user_data(old_install)
+
+            self.assertEqual(data_root, local_app_data / "Anime LoRA Library")
+            self.assertTrue((data_root / "downloads" / "Existing LoRA" / "Metadata.json").is_file())
+            settings = data_root / "config" / "settings.json"
+            self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["api_key"], "legacy")
+            settings.write_text(json.dumps({"api_key": "newer"}), encoding="utf-8")
+            prepare_user_data(old_install)
+            self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["api_key"], "newer")
 
 
 class FakeResponse:
