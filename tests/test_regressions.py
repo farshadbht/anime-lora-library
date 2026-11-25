@@ -66,8 +66,10 @@ class LibraryRecoveryTests(unittest.TestCase):
             library_path = downloads / "library.json"
             library_path.write_text(json.dumps({"anime": []}), encoding="utf-8")
 
-            with patch.object(library_server_module, "DOWNLOADS", downloads), \
-                 patch.object(library_server_module, "LIBRARY_PATH", library_path), \
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", downloads / "library.json"),
+            ):
                  patch.object(library_server_module, "generate_offline_site"):
                 first = library_server_module.recover_library_index()
                 second = library_server_module.recover_library_index()
