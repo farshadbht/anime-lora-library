@@ -4,7 +4,10 @@ import re
 import requests
 from urllib.parse import urlparse, parse_qs
 
-from console_output import safe_print
+try:
+    from .console_output import safe_print
+except ImportError:
+    from console_output import safe_print
 
 
 class CivitaiAPI:
