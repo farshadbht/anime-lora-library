@@ -44,6 +44,7 @@ $PyInstallerArgs = @(
     "--workpath", (Join-Path $RepoRoot "build"),
     "--specpath", (Join-Path $RepoRoot "build"),
     "--collect-all", "webview",
+    "--paths", (Join-Path $RepoRoot "src"),
     "--add-data", "$DataFolder;data",
     "--add-data", "$AssetFolder;assets",
     $EntryPoint
