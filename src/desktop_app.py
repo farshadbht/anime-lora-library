@@ -161,7 +161,7 @@ def get_initial_window_size():
 
     width = max(800, min(1400, int(screen_width * 0.92)))
     height = max(560, min(900, int(screen_height * 0.88)))
-    return width, height, (min(960, width), min(640, height))
+    return width, height, (min(720, width), min(480, height))
 
 
 def main():
