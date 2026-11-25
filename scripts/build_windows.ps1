@@ -21,8 +21,11 @@ if (!(Test-Path -LiteralPath $DataFolder)) {
     throw "The application data folder is missing: $DataFolder"
 }
 $GenerateLibraryModule = Join-Path $RepoRoot "src\generate_library.py"
-if (!(Test-Path -LiteralPath $GenerateLibraryModule)) {
-    throw "A required application module is missing: $GenerateLibraryModule"
+$UserDataModule = Join-Path $RepoRoot "src\user_data.py"
+foreach ($RequiredModule in @($GenerateLibraryModule, $UserDataModule)) {
+    if (!(Test-Path -LiteralPath $RequiredModule)) {
+        throw "A required application module is missing: $RequiredModule"
+    }
 }
 foreach ($RequiredAsset in @($LogoFile, $IconPngFile, $IconPreparationScript)) {
     if (!(Test-Path -LiteralPath $RequiredAsset)) {
@@ -40,6 +43,10 @@ Write-Host "Installing the runtime and packaging dependencies..."
 & $Python -m pip install -r $Requirements
 if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
 
+Write-Host "Running the consolidated regression test suite..."
+& $Python -m unittest discover -s (Join-Path $RepoRoot "tests") -v
+if ($LASTEXITCODE -ne 0) { throw "Regression tests failed." }
+
 Write-Host "Building the Windows desktop application..."
 $PyInstallerArgs = @(
     "-m", "PyInstaller",
@@ -53,6 +60,7 @@ $PyInstallerArgs = @(
     # library_server imports this module at runtime; explicitly collect it so
     # the frozen onedir build cannot omit it from the application archive.
     "--hidden-import=generate_library",
+    "--hidden-import=user_data",
     "--paths", $SourceFolder,
     # Keep source modules beside the frozen app as a runtime import fallback.
     # desktop_app.py adds <install folder>\src to sys.path when frozen.
@@ -65,8 +73,11 @@ $PyInstallerArgs = @(
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
 
 $PackagedGenerateLibrary = Join-Path $DistFolder "src\generate_library.py"
-if (!(Test-Path -LiteralPath $PackagedGenerateLibrary)) {
-    throw "The frozen application is missing its runtime source fallback: $PackagedGenerateLibrary"
+$PackagedUserData = Join-Path $DistFolder "src\user_data.py"
+foreach ($PackagedModule in @($PackagedGenerateLibrary, $PackagedUserData)) {
+    if (!(Test-Path -LiteralPath $PackagedModule)) {
+        throw "The frozen application is missing its runtime source fallback: $PackagedModule"
+    }
 }
 
 $PackagedCatalogSeed = Join-Path $DistFolder "data\franchise_catalog_seed.json"
