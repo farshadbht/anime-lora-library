@@ -123,7 +123,7 @@ def initialize_data():
 
 
 def refresh_offline_pages():
-    """Refresh registered pages and legacy index files inside managed downloads."""
+    """Refresh registered and legacy model pages within the managed download root."""
 
     refreshed = 0
     library = (
