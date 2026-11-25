@@ -1,32 +1,37 @@
 import hashlib
 import json
 import re
-import time
+import shutil
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 
 import requests
 from tqdm import tqdm
 
-
-def _configure_console_encoding():
-    """Prevent non-ASCII model names from crashing console progress output on Windows."""
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if callable(reconfigure):
-            try:
-                # Keep the original console encoding, but safely escape characters
-                # it cannot represent. This affects logging only, never filenames.
-                reconfigure(errors="backslashreplace")
-            except (OSError, ValueError):
-                pass
+try:
+    from .download_control import DownloadCancelled, DownloadNetworkError
+except ImportError:
+    from download_control import DownloadCancelled, DownloadNetworkError
 
 
-_configure_console_encoding()
+CHUNK_SIZE = 256 * 1024
 
 
-CHUNK_SIZE = 1024 * 1024
+def _safe_print(*values, sep=" ", end="\n", file=None, flush=False):
+    """Print diagnostics without letting a legacy console encoding abort downloads."""
+    stream = file if file is not None else sys.stdout
+    message = sep.join(str(value) for value in values) + end
+    encoding = getattr(stream, "encoding", None)
+    if encoding:
+        try:
+            message.encode(encoding)
+        except (LookupError, UnicodeEncodeError):
+            message = message.encode(encoding, errors="backslashreplace").decode(encoding)
+    stream.write(message)
+    if flush:
+        stream.flush()
 
 
 def safe_filename(name, max_length=180):
@@ -61,10 +66,12 @@ def get_image_filename(url, index):
     return f"image_{index:03d}{extension}"
 
 
-def _sha256_file(path):
+def _sha256_file(path, download_control=None):
     digest = hashlib.sha256()
     with Path(path).open("rb") as file:
         for chunk in iter(lambda: file.read(CHUNK_SIZE), b""):
+            if download_control:
+                download_control.checkpoint()
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -79,14 +86,14 @@ def _expected_hash(hashes):
     return None
 
 
-def _existing_file_matches(path, expected_size=None, expected_sha256=None):
+def _existing_file_matches(path, expected_size=None, expected_sha256=None, download_control=None):
     path = Path(path)
     if not path.is_file():
         return False
     if expected_size is not None and path.stat().st_size != expected_size:
         return False
     if expected_sha256:
-        return _sha256_file(path).casefold() == expected_sha256.casefold()
+        return _sha256_file(path, download_control).casefold() == expected_sha256.casefold()
     return True
 
 
@@ -98,14 +105,10 @@ def download_file(
     expected_size=None,
     expected_sha256=None,
     return_status=False,
-    progress_callback=None
+    progress_callback=None,
+    download_control=None
 ):
-    """
-    Download atomically with validated resume support.
-
-    A failed transfer leaves a .part file for a later retry. Existing files
-    are reused only when available size/hash metadata matches.
-    """
+    """Download atomically, supporting validated resume, pause and cancel."""
     if not url:
         raise ValueError("Download URL is missing.")
 
@@ -113,9 +116,14 @@ def download_file(
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_name(destination.name + ".part")
 
+    def checkpoint():
+        if download_control:
+            download_control.checkpoint()
+
+    checkpoint()
     if destination.exists():
-        if _existing_file_matches(destination, expected_size, expected_sha256):
-            print(f"Already present; available validation checks passed: {destination.name}")
+        if _existing_file_matches(destination, expected_size, expected_sha256, download_control):
+            _safe_print(f"Already present; available validation checks passed: {destination.name}")
             if progress_callback:
                 existing_size = destination.stat().st_size
                 progress_callback({
@@ -129,122 +137,191 @@ def download_file(
                     "asset_already_present": True
                 })
             return (destination, False) if return_status else destination
-        print(f"Existing file failed validation; downloading again: {destination.name}")
+        _safe_print(f"Existing file failed validation; downloading again: {destination.name}")
         destination.unlink()
 
-    existing_size = partial.stat().st_size if partial.exists() else 0
-    if expected_size is not None and existing_size > expected_size:
-        partial.unlink()
-        existing_size = 0
+    retry_attempt = 0
+    while True:
+        checkpoint()
+        existing_size = partial.stat().st_size if partial.exists() else 0
+        if expected_size is not None and existing_size > expected_size:
+            partial.unlink()
+            existing_size = 0
 
-    # Recover a transfer that finished writing but was interrupted before
-    # the .part file could be atomically renamed.
-    if (
-        existing_size
-        and expected_size is not None
-        and existing_size == expected_size
-    ):
-        if _existing_file_matches(partial, expected_size, expected_sha256):
-            partial.replace(destination)
-            print(f"Recovered completed partial download: {destination.name}")
-            return (destination, True) if return_status else destination
-        partial.unlink()
-        existing_size = 0
-
-    headers = {}
-    if existing_size:
-        headers["Range"] = f"bytes={existing_size}-"
-
-    with session.get(
-        url,
-        headers=headers,
-        stream=True,
-        timeout=(30, 120)
-    ) as response:
-        if response.status_code == 416 and existing_size:
-            content_range = response.headers.get("Content-Range", "")
-            match = re.match(r"bytes\s+\*/(\d+)$", content_range.strip(), re.I)
-            reported_total = int(match.group(1)) if match else None
-            if (
-                reported_total is not None
-                and reported_total == existing_size
-                and (expected_size is None or reported_total == expected_size)
-                and _existing_file_matches(partial, expected_size, expected_sha256)
-            ):
+        if existing_size and expected_size is not None and existing_size == expected_size:
+            if _existing_file_matches(partial, expected_size, expected_sha256, download_control):
+                checkpoint()
                 partial.replace(destination)
-                print(f"Recovered completed partial download: {destination.name}")
+                _safe_print(f"Recovered completed partial download: {destination.name}")
                 return (destination, True) if return_status else destination
+            partial.unlink()
+            existing_size = 0
 
-        response.raise_for_status()
-
-        if existing_size and response.status_code == 206:
-            content_range = response.headers.get("Content-Range", "")
-            match = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)$", content_range.strip(), re.I)
-            if not match or int(match.group(1)) != existing_size:
-                raise IOError(
-                    f"Server returned an invalid resume range for {destination.name}: "
-                    f"{content_range or 'missing Content-Range'}"
+        if download_control:
+            download_control.checkpoint()
+        if expected_size is not None:
+            remaining_bytes = max(0, expected_size - existing_size)
+            try:
+                free_bytes = shutil.disk_usage(destination.parent).free
+            except OSError as error:
+                raise OSError(f"Could not check free disk space for {destination.parent}: {error}") from error
+            safety_margin = min(16 * 1024 * 1024, max(1024 * 1024, int(remaining_bytes * 0.01)))
+            if free_bytes < remaining_bytes + safety_margin:
+                raise OSError(
+                    f"Not enough free disk space for {destination.name}. "
+                    f"Need about {remaining_bytes / (1024 ** 3):.2f} GB plus a safety margin; "
+                    f"only {free_bytes / (1024 ** 3):.2f} GB is available."
                 )
-            mode = "ab"
-            downloaded = existing_size
-            range_total = int(match.group(3)) if match.group(3).isdigit() else None
-        elif response.status_code == 206:
-            raise IOError(
-                f"Server returned partial content without a resume request for {destination.name}."
+
+        headers = {"Range": f"bytes={existing_size}-"} if existing_size else {}
+        paused_mid_response = False
+        range_total = None
+        try:
+            with session.get(url, headers=headers, stream=True, timeout=(30, 30)) as response:
+                if response.status_code == 416 and existing_size:
+                    content_range = response.headers.get("Content-Range", "")
+                    match = re.match(r"bytes\s+\*/(\d+)$", content_range.strip(), re.I)
+                    reported_total = int(match.group(1)) if match else None
+                    if (
+                        reported_total is not None
+                        and reported_total == existing_size
+                        and (expected_size is None or reported_total == expected_size)
+                        and _existing_file_matches(partial, expected_size, expected_sha256, download_control)
+                    ):
+                        checkpoint()
+                        partial.replace(destination)
+                        _safe_print(f"Recovered completed partial download: {destination.name}")
+                        return (destination, True) if return_status else destination
+    
+                response.raise_for_status()
+                if existing_size and response.status_code == 206:
+                    content_range = response.headers.get("Content-Range", "")
+                    match = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)$", content_range.strip(), re.I)
+                    if not match or int(match.group(1)) != existing_size:
+                        raise IOError(
+                            f"Server returned an invalid resume range for {destination.name}: "
+                            f"{content_range or 'missing Content-Range'}"
+                        )
+                    mode = "ab"
+                    downloaded = existing_size
+                    range_total = int(match.group(3)) if match.group(3).isdigit() else None
+                elif response.status_code == 206:
+                    raise IOError(
+                        f"Server returned partial content without a resume request for {destination.name}."
+                    )
+                else:
+                    mode = "wb"
+                    downloaded = 0
+                    range_total = None
+    
+                content_length = response.headers.get("Content-Length")
+                response_length = int(content_length) if content_length and content_length.isdigit() else None
+                total = range_total or (
+                    downloaded + response_length if response_length is not None else expected_size
+                )
+                started_at = time.monotonic()
+                session_start_bytes = downloaded
+                if progress_callback:
+                    progress_callback({
+                        "stage": "downloading",
+                        "message": f"Downloading {destination.name}...",
+                        "asset_name": destination.name,
+                        "downloaded_bytes": downloaded,
+                        "total_bytes": total,
+                        "speed_bytes_per_second": 0
+                    })
+    
+                with partial.open(mode) as file:
+                    with tqdm(
+                        total=total,
+                        initial=downloaded,
+                        unit="B",
+                        unit_scale=True,
+                        desc=description,
+                        leave=True,
+                        ascii=True
+                    ) as progress:
+                        for chunk in response.iter_content(CHUNK_SIZE):
+                            if download_control:
+                                download_control.raise_if_cancelled()
+                            if not chunk:
+                                continue
+                            file.write(chunk)
+                            progress.update(len(chunk))
+                            downloaded += len(chunk)
+                            if progress_callback:
+                                elapsed = max(time.monotonic() - started_at, 0.001)
+                                session_bytes = downloaded - session_start_bytes
+                                progress_callback({
+                                    "stage": "downloading",
+                                    "message": f"Downloading {destination.name}...",
+                                    "asset_name": destination.name,
+                                    "downloaded_bytes": downloaded,
+                                    "total_bytes": total,
+                                    "speed_bytes_per_second": int(session_bytes / elapsed)
+                                })
+                            if download_control:
+                                download_control.raise_if_cancelled()
+                                if download_control.pause_requested:
+                                    paused_mid_response = True
+                                    break
+                    file.flush()
+    
+        except requests.RequestException as error:
+            if download_control:
+                download_control.raise_if_cancelled()
+            response = getattr(error, "response", None)
+            status_code = getattr(response, "status_code", None)
+            retryable = (
+                status_code in {408, 425, 429, 500, 502, 503, 504}
+                or isinstance(error, (
+                    requests.ConnectionError,
+                    requests.Timeout,
+                    requests.ChunkedEncodingError
+                ))
             )
-        else:
-            # A server that ignores Range returns the full file; restart rather
-            # than appending a second copy of its contents.
-            mode = "wb"
-            downloaded = 0
-            range_total = None
+            if status_code in {401, 403}:
+                raise DownloadNetworkError(
+                    f"Download authorization was rejected (HTTP {status_code}). "
+                    "Check the Civitai API key and its permissions."
+                ) from error
+            if not retryable:
+                raise
+            if retry_attempt >= 3:
+                raise DownloadNetworkError(
+                    f"Download could not recover after 3 retries: {error}"
+                ) from error
+            retry_attempt += 1
+            retry_after = None
+            if response is not None:
+                try:
+                    retry_after = float(response.headers.get("Retry-After", ""))
+                except (TypeError, ValueError):
+                    retry_after = None
+            delay = min(30, max(0, retry_after if retry_after is not None else 2 ** retry_attempt))
+            if progress_callback:
+                progress_callback({
+                    "stage": "retrying",
+                    "message": (
+                        f"Temporary network/server error for {destination.name}. "
+                        f"Retry {retry_attempt} of 3 in {delay:g}s..."
+                    ),
+                    "asset_name": destination.name,
+                    "retry_attempt": retry_attempt,
+                    "retry_limit": 3
+                })
+            retry_deadline = time.monotonic() + delay
+            while time.monotonic() < retry_deadline:
+                checkpoint()
+                time.sleep(min(0.25, retry_deadline - time.monotonic()))
+            continue
+        if paused_mid_response:
+            # Release the HTTP response; resume with Range from the .part size.
+            checkpoint()
+            continue
+        break
 
-        content_length = response.headers.get("Content-Length")
-        response_length = int(content_length) if content_length and content_length.isdigit() else None
-        total = range_total or (
-            downloaded + response_length if response_length is not None else expected_size
-        )
-        started_at = time.monotonic()
-        session_start_bytes = downloaded
-
-        if progress_callback:
-            progress_callback({
-                "stage": "downloading",
-                "message": f"Downloading {destination.name}...",
-                "asset_name": destination.name,
-                "downloaded_bytes": downloaded,
-                "total_bytes": total,
-                "speed_bytes_per_second": 0
-            })
-
-        with partial.open(mode) as file:
-            with tqdm(
-                total=total,
-                initial=downloaded,
-                unit="B",
-                unit_scale=True,
-                desc=description,
-                leave=True
-            ) as progress:
-                for chunk in response.iter_content(CHUNK_SIZE):
-                    if not chunk:
-                        continue
-                    file.write(chunk)
-                    progress.update(len(chunk))
-                    downloaded += len(chunk)
-                    if progress_callback:
-                        elapsed = max(time.monotonic() - started_at, 0.001)
-                        session_bytes = downloaded - session_start_bytes
-                        progress_callback({
-                            "stage": "downloading",
-                            "message": f"Downloading {destination.name}...",
-                            "asset_name": destination.name,
-                            "downloaded_bytes": downloaded,
-                            "total_bytes": total,
-                            "speed_bytes_per_second": int(session_bytes / elapsed)
-                        })
-            file.flush()
-
+    checkpoint()
     actual_size = partial.stat().st_size
     target_size = expected_size if expected_size is not None else range_total
     if target_size is not None and actual_size != target_size:
@@ -253,9 +330,8 @@ def download_file(
             f"expected {target_size} bytes, received {actual_size} bytes. "
             "The partial file was retained for a possible retry."
         )
-
     if expected_sha256:
-        actual_hash = _sha256_file(partial)
+        actual_hash = _sha256_file(partial, download_control)
         if actual_hash.casefold() != expected_sha256.casefold():
             partial.unlink(missing_ok=True)
             raise IOError(
@@ -263,6 +339,7 @@ def download_file(
                 "the invalid partial file was removed."
             )
 
+    checkpoint()
     partial.replace(destination)
     if progress_callback:
         progress_callback({
@@ -275,7 +352,6 @@ def download_file(
             "asset_completed": True
         })
     return (destination, True) if return_status else destination
-
 
 def _session_for_model_download(api, url):
     """Use API credentials only for HTTPS URLs on Civitai-owned hosts."""
@@ -317,7 +393,8 @@ def _model_file_destination(files_folder, model_file, index, used_names):
 
 
 def download_version_assets(
-    api, version, version_folder, download_options=None, progress_callback=None
+    api, version, version_folder, download_options=None, progress_callback=None,
+    download_control=None
 ):
     """
     Download selected assets for one model version.
@@ -351,6 +428,8 @@ def download_version_assets(
     version_id = version.get("id")
 
     def report_asset_progress(event, asset_type):
+        if download_control:
+            download_control.checkpoint()
         if progress_callback:
             progress_callback({
                 **event,
@@ -358,14 +437,16 @@ def download_version_assets(
                 "version_name": version_name
             })
 
-    print(f"\n========== {version_name} ==========")
+    _safe_print(f"\n========== {version_name} ==========")
 
     if options["model_files"]:
         files_folder.mkdir(parents=True, exist_ok=True)
-        print("\nDownloading model files...")
+        _safe_print("\nDownloading model files...")
         used_names = set()
 
         for index, model_file in enumerate(version.get("files", []), 1):
+            if download_control:
+                download_control.checkpoint()
             destination = _model_file_destination(
                 files_folder, model_file, index, used_names
             )
@@ -390,7 +471,8 @@ def download_version_assets(
                         return_status=True,
                         progress_callback=lambda event: report_asset_progress(
                             event, "model"
-                        )
+                        ),
+                        download_control=download_control
                     )
                 finally:
                     if temporary_session is not None:
@@ -398,22 +480,26 @@ def download_version_assets(
 
                 key = "files_downloaded" if was_downloaded else "files_already_present"
                 results[key].append(str(path))
+            except (DownloadCancelled, DownloadNetworkError):
+                raise
             except Exception as error:
                 message = f"Model file {destination.name}: {error}"
-                print(f"ERROR: {message}")
+                _safe_print(f"ERROR: {message}")
                 results["errors"].append(message)
     else:
         results["files_skipped"] = len(version.get("files", []))
-        print("\nModel file downloads disabled in settings.")
+        _safe_print("\nModel file downloads disabled in settings.")
 
     if options["images"]:
         images_folder.mkdir(parents=True, exist_ok=True)
-        print("\nDownloading gallery images...")
+        _safe_print("\nDownloading gallery images...")
         image_session = requests.Session()
         image_session.headers.update({"User-Agent": "CivitaiLoRADownloader/1.0"})
 
         try:
             for index, image in enumerate(version.get("images", []), 1):
+                if download_control:
+                    download_control.checkpoint()
                 url = image.get("url")
                 if not url:
                     results["errors"].append(f"Image {index}: URL missing")
@@ -452,7 +538,8 @@ def download_version_assets(
                         return_status=True,
                         progress_callback=lambda event: report_asset_progress(
                             event, "image"
-                        )
+                        ),
+                        download_control=download_control
                     )
                     source_manifest.parent.mkdir(parents=True, exist_ok=True)
                     source_manifest.write_text(
@@ -465,23 +552,25 @@ def download_version_assets(
                     )
                     key = "images_downloaded" if was_downloaded else "images_already_present"
                     results[key].append(str(path))
+                except (DownloadCancelled, DownloadNetworkError):
+                    raise
                 except Exception as error:
                     message = f"Image {index}: {error}"
-                    print(f"ERROR: {message}")
+                    _safe_print(f"ERROR: {message}")
                     results["errors"].append(message)
         finally:
             image_session.close()
     else:
         results["images_skipped"] = len(version.get("images", []))
-        print("\nImage downloads disabled in settings.")
+        _safe_print("\nImage downloads disabled in settings.")
 
-    print(f"\nVersion {version_id} download summary:")
-    print(f"Files downloaded: {len(results['files_downloaded'])}")
-    print(f"Files already present: {len(results['files_already_present'])}")
-    print(f"Images downloaded: {len(results['images_downloaded'])}")
-    print(f"Images already present: {len(results['images_already_present'])}")
-    print(f"Files skipped: {results['files_skipped']}")
-    print(f"Images skipped: {results['images_skipped']}")
-    print(f"Errors: {len(results['errors'])}")
+    _safe_print(f"\nVersion {version_id} download summary:")
+    _safe_print(f"Files downloaded: {len(results['files_downloaded'])}")
+    _safe_print(f"Files already present: {len(results['files_already_present'])}")
+    _safe_print(f"Images downloaded: {len(results['images_downloaded'])}")
+    _safe_print(f"Images already present: {len(results['images_already_present'])}")
+    _safe_print(f"Files skipped: {results['files_skipped']}")
+    _safe_print(f"Images skipped: {results['images_skipped']}")
+    _safe_print(f"Errors: {len(results['errors'])}")
 
     return results
