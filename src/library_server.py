@@ -123,7 +123,7 @@ def initialize_data():
 
 
 def refresh_offline_pages():
-    """Refresh registered pages and legacy managed-download pages deterministically."""
+    """Refresh registered pages and stale local index pages deterministically."""
 
     refreshed = 0
     library = (
