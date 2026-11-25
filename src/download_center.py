@@ -170,5 +170,6 @@ $('refresh').addEventListener('click',refresh);
 refresh();
 </script>
 </body>
-</html>    return inject_edit_context_menu(page)
+</html>'''
+    return inject_edit_context_menu(page)
 
