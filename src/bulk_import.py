@@ -247,5 +247,6 @@ $('queue').onclick=async()=>{
  }
  $('queue').disabled=false;$('status').textContent=queued+' of '+selectedCount+' download(s) queued. Live progress is shown below.';if(queued){updateBatchSummary();refreshJobs();}
 };
-</script></body></html>    return inject_edit_context_menu(page)
+</script></body></html>'''
+    return inject_edit_context_menu(page)
 
