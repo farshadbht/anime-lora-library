@@ -4,6 +4,8 @@ import re
 import requests
 from urllib.parse import urlparse, parse_qs
 
+from console_output import safe_print
+
 
 class CivitaiAPI:
     BASE_URL = "https://civitai.com/api/v1"
@@ -358,7 +360,7 @@ class CivitaiAPI:
                 failures.append("A model version entry did not contain an ID.")
                 continue
 
-            print(
+            safe_print(
                 f"Retrieving version: "
                 f"{version.get('name', version_id)}"
             )
@@ -380,7 +382,7 @@ class CivitaiAPI:
             except requests.RequestException as error:
                 message = f"Version {version_id}: {error}"
                 failures.append(message)
-                print(f"ERROR: Could not retrieve {message}")
+                safe_print(f"ERROR: Could not retrieve {message}")
 
         if failures:
             details = "\n".join(failures)
@@ -396,12 +398,12 @@ class CivitaiAPI:
             model_url
         )
 
-        print(f"Model ID: {model_id}")
+        safe_print(f"Model ID: {model_id}")
 
         model_data = self.get_model(model_id)
 
-        print(f"Model name: {model_data.get('name', 'Unknown')}")
-        print(f"Model type: {model_data.get('type', 'Unknown')}")
+        safe_print(f"Model name: {model_data.get('name', 'Unknown')}")
+        safe_print(f"Model type: {model_data.get('type', 'Unknown')}")
 
         versions = self.get_all_versions(model_data)
 
@@ -471,5 +473,5 @@ if __name__ == "__main__":
 
     api = CivitaiAPI(settings.get("api_key"))
 
-    print("Civitai API module loaded successfully.")
-    print("Ready to retrieve model information.")
+    safe_print("Civitai API module loaded successfully.")
+    safe_print("Ready to retrieve model information.")
