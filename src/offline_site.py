@@ -67,7 +67,11 @@ def generate_offline_site(model_folder):
                 trigger_words.append(str(word))
 
         trigger_html = "".join(
+            '<span class="trigger-word-item">'
             f'<span class="trigger-word">{html.escape(word)}</span>'
+            '<button type="button" class="copy-trigger-word" '
+            'onclick="copyTriggerWord(this)">Copy</button>'
+            '</span>'
             for word in trigger_words
         )
 
@@ -188,14 +192,6 @@ def generate_offline_site(model_folder):
 
                 <div class="trigger-heading">
                     <h3>Trigger Words</h3>
-
-                    <button
-                        class="copy-trigger-button"
-                        onclick="copyTriggerWords(this)"
-                        {"disabled" if not trigger_words else ""}
-                    >
-                        Copy All
-                    </button>
                 </div>
 
                 <div class="trigger-list">
@@ -426,33 +422,37 @@ pre {{
     gap: 9px;
 }}
 
-.trigger-word {{
+.trigger-word-item {{
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 7px 5px 10px;
     background: #49316b;
-    color: #e4caff;
-    padding: 7px 12px;
+    border: 1px solid #62458a;
     border-radius: 7px;
-    font-size: 13px;
 }}
 
-.copy-trigger-button,
+.trigger-word {{
+    color: #e4caff;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}}
+
+.copy-trigger-word,
 .prompt-heading button {{
-    background: #49316b;
+    background: #302a3a;
     color: white;
-    border: none;
-    padding: 7px 13px;
-    border-radius: 6px;
+    border: 1px solid #76569e;
+    padding: 5px 9px;
+    border-radius: 5px;
     cursor: pointer;
     white-space: nowrap;
+    font-size: 11px;
 }}
 
-.copy-trigger-button:hover,
+.copy-trigger-word:hover,
 .prompt-heading button:hover {{
     background: #68449a;
-}}
-
-.copy-trigger-button:disabled {{
-    opacity: 0.45;
-    cursor: not-allowed;
 }}
 
 .prompt-block {{
@@ -645,18 +645,13 @@ async function copyPrompt(button) {{
 
 }}
 
-async function copyTriggerWords(button) {{
+async function copyTriggerWord(button) {{
 
-    const section = button.closest(".trigger-section");
+    const item = button.closest(".trigger-word-item");
+    const word = item && item.querySelector(".trigger-word");
 
-    const words = Array.from(
-        section.querySelectorAll(".trigger-word")
-    ).map(word => word.textContent.trim());
-
-    const text = words.join(", ");
-
-    if (text) {{
-        await copyText(text, button);
+    if (word) {{
+        await copyText(word.textContent.trim(), button);
     }}
 
 }}
