@@ -10,17 +10,28 @@ def read_json(path):
         return json.load(file)
 
 
-def generate_offline_site(model_folder):
+def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_url_prefix=None):
     root = Path(model_folder)
 
     model = read_json(root / "Metadata.json")
     archive = read_json(root / "ArchiveIndex.json")
+    if not isinstance(model, dict) or not isinstance(archive, dict):
+        raise ValueError("The model archive metadata is not a valid JSON object.")
+    versions = archive.get("versions", [])
+    if not isinstance(versions, list) or any(
+        not isinstance(version, dict) or version.get("id") is None
+        for version in versions
+    ):
+        raise ValueError("The model archive contains an invalid version list.")
 
-    model_name = model.get("name", "Unknown Model")
+    model_name = str(model.get("name") or "Unknown Model")
     creator = model.get("creator") or {}
-
-    creator_name = creator.get("username", "Unknown Creator")
-    creator_avatar = creator.get("image", "")
+    if isinstance(creator, dict):
+        creator_name = str(creator.get("username") or "Unknown Creator")
+        creator_avatar = str(creator.get("image") or "")
+    else:
+        creator_name = str(creator)
+        creator_avatar = ""
 
     # Build the creator's Civitai profile URL
     creator_url = (
@@ -29,10 +40,14 @@ def generate_offline_site(model_folder):
 
     description_path = root / "Description" / "Description.html"
 
-    if description_path.exists():
-        description = description_path.read_text(encoding="utf-8")
-    else:
-        description = "<p>No description available.</p>"
+    try:
+        description = (
+            description_path.read_text(encoding="utf-8")
+            if description_path.is_file()
+            else "<p>No description available.</p>"
+        )
+    except (OSError, UnicodeError):
+        description = "<p>Description could not be read.</p>"
 
     versions_html = []
     gallery_html = []
@@ -40,7 +55,7 @@ def generate_offline_site(model_folder):
     for version in archive.get("versions", []):
 
         version_id = version["id"]
-        version_name = version.get("name", "Version")
+        version_name = str(version.get("name") or "Version")
 
         version_folder = root / "Versions" / (
             f"{version_name} [{version_id}]"
@@ -49,9 +64,11 @@ def generate_offline_site(model_folder):
         # Load version metadata
         version_metadata_path = version_folder / "VersionMetadata.json"
 
-        if version_metadata_path.exists():
-            version_metadata = read_json(version_metadata_path)
-        else:
+        try:
+            version_metadata = read_json(version_metadata_path) if version_metadata_path.is_file() else {}
+            if not isinstance(version_metadata, dict):
+                version_metadata = {}
+        except (OSError, UnicodeError, json.JSONDecodeError):
             version_metadata = {}
 
         # Extract trigger words
@@ -67,11 +84,7 @@ def generate_offline_site(model_folder):
                 trigger_words.append(str(word))
 
         trigger_html = "".join(
-            '<span class="trigger-word-item">'
             f'<span class="trigger-word">{html.escape(word)}</span>'
-            '<button type="button" class="copy-trigger-word" '
-            'onclick="copyTriggerWord(this)">Copy</button>'
-            '</span>'
             for word in trigger_words
         )
 
@@ -85,10 +98,13 @@ def generate_offline_site(model_folder):
         images_folder = version_folder / "Images"
         metadata_folder = version_folder / "Image_Metadata"
 
-        images = sorted(
-            path for path in images_folder.iterdir()
-            if path.is_file()
-        ) if images_folder.exists() else []
+        try:
+            images = sorted(
+                path for path in images_folder.iterdir()
+                if path.is_file() and not path.is_symlink()
+            ) if images_folder.is_dir() else []
+        except OSError:
+            images = []
 
         image_cards = []
 
@@ -99,10 +115,16 @@ def generate_offline_site(model_folder):
 
             metadata = {}
 
-            if metadata_path.exists():
-                metadata = read_json(metadata_path)
+            if metadata_path.is_file():
+                try:
+                    loaded_metadata = read_json(metadata_path)
+                    metadata = loaded_metadata if isinstance(loaded_metadata, dict) else {}
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    metadata = {}
 
             meta = metadata.get("meta") or {}
+            if not isinstance(meta, dict):
+                meta = {}
 
             prompt = html.escape(
                 str(meta.get("prompt") or "Not available")
@@ -128,7 +150,13 @@ def generate_offline_site(model_folder):
                 for key, value in details.items()
             )
 
-            image_url = image_path.relative_to(root).as_posix()
+            image_relative = image_path.relative_to(root)
+            if asset_url_prefix and entry_id:
+                image_url = asset_url_prefix.rstrip("/") + "/" + "/".join(
+                    quote(part, safe="") for part in image_relative.parts
+                )
+            else:
+                image_url = image_relative.as_posix()
 
             image_cards.append(f"""
             <article class="image-card">
@@ -192,6 +220,14 @@ def generate_offline_site(model_folder):
 
                 <div class="trigger-heading">
                     <h3>Trigger Words</h3>
+
+                    <button
+                        class="copy-trigger-button"
+                        onclick="copyTriggerWords(this)"
+                        {"disabled" if not trigger_words else ""}
+                    >
+                        Copy All
+                    </button>
                 </div>
 
                 <div class="trigger-list">
@@ -214,6 +250,7 @@ def generate_offline_site(model_folder):
 
     # Keep the folder name as data for the local folder-opening endpoint.
     model_folder_name = json.dumps(root.name)
+    model_entry_id = json.dumps(str(entry_id) if entry_id else None)
 
     # Generate complete HTML page
     page = f"""<!DOCTYPE html>
@@ -285,6 +322,17 @@ header {{
 .open-folder-button:hover {{
     background: #41988d;
 }}
+
+.open-checkpoint-button {{
+    padding: 9px 15px;
+    background: #49316b;
+    color: white;
+    border: 0;
+    border-radius: 7px;
+    font-size: 13px;
+    cursor: pointer;
+}}
+.open-checkpoint-button:hover {{ background: #68449a; }}
 
 h1 {{
     margin: 0 0 15px;
@@ -422,37 +470,33 @@ pre {{
     gap: 9px;
 }}
 
-.trigger-word-item {{
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 7px 5px 10px;
-    background: #49316b;
-    border: 1px solid #62458a;
-    border-radius: 7px;
-}}
-
 .trigger-word {{
+    background: #49316b;
     color: #e4caff;
+    padding: 7px 12px;
+    border-radius: 7px;
     font-size: 13px;
-    overflow-wrap: anywhere;
 }}
 
-.copy-trigger-word,
+.copy-trigger-button,
 .prompt-heading button {{
-    background: #302a3a;
+    background: #49316b;
     color: white;
-    border: 1px solid #76569e;
-    padding: 5px 9px;
-    border-radius: 5px;
+    border: none;
+    padding: 7px 13px;
+    border-radius: 6px;
     cursor: pointer;
     white-space: nowrap;
-    font-size: 11px;
 }}
 
-.copy-trigger-word:hover,
+.copy-trigger-button:hover,
 .prompt-heading button:hover {{
     background: #68449a;
+}}
+
+.copy-trigger-button:disabled {{
+    opacity: 0.45;
+    cursor: not-allowed;
 }}
 
 .prompt-block {{
@@ -505,9 +549,11 @@ footer {{
 <header>
 
     <div class="header-actions">
-        <a class="back-button" href="../index.html">&#8592; Back to Library</a>
+        <a class="back-button" href="/downloads/index.html">&#8592; Back to Library</a>
         <button class="open-folder-button" type="button"
                 onclick="openModelFolder(this)">Open LoRA Folder</button>
+        <button class="open-checkpoint-button" type="button"
+                onclick="openCheckpointFolder(this)">Open Safetensors Folder</button>
     </div>
 
     <h1>{html.escape(model_name)}</h1>
@@ -563,6 +609,10 @@ footer {{
 <script>
 
 const MODEL_FOLDER = {model_folder_name};
+const MODEL_ENTRY_ID = {model_entry_id};
+if (window.location.protocol === "file:") {{
+    document.querySelector(".back-button").href = "../index.html";
+}}
 
 async function openModelFolder(button) {{
     const originalText = button.textContent;
@@ -573,7 +623,7 @@ async function openModelFolder(button) {{
         const response = await fetch("/open-folder", {{
             method: "POST",
             headers: {{ "Content-Type": "application/json" }},
-            body: JSON.stringify({{ folder: MODEL_FOLDER }})
+            body: JSON.stringify({{ folder: MODEL_FOLDER, entry_id: MODEL_ENTRY_ID }})
         }});
         const result = await response.json();
 
@@ -584,6 +634,36 @@ async function openModelFolder(button) {{
         button.textContent = "Folder Opened";
     }} catch (error) {{
         alert(error.message || "Could not open the model folder.");
+        button.textContent = originalText;
+    }} finally {{
+        button.disabled = false;
+    }}
+}}
+
+async function openCheckpointFolder(button) {{
+    const originalText = button.textContent;
+    const selector = document.getElementById("versionSelector");
+    const versionId = selector ? selector.value : null;
+    button.disabled = true;
+    button.textContent = "Opening...";
+    try {{
+        const response = await fetch("/open-folder", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{
+                folder: MODEL_FOLDER,
+                entry_id: MODEL_ENTRY_ID,
+                target: "checkpoints",
+                version_id: versionId
+            }})
+        }});
+        const result = await response.json();
+        if (!response.ok || !result.success) {{
+            throw new Error(result.error || "Could not open the safetensors folder.");
+        }}
+        button.textContent = "Folder Opened";
+    }} catch (error) {{
+        alert(error.message || "Could not open the safetensors folder.");
         button.textContent = originalText;
     }} finally {{
         button.disabled = false;
@@ -645,13 +725,18 @@ async function copyPrompt(button) {{
 
 }}
 
-async function copyTriggerWord(button) {{
+async function copyTriggerWords(button) {{
 
-    const item = button.closest(".trigger-word-item");
-    const word = item && item.querySelector(".trigger-word");
+    const section = button.closest(".trigger-section");
 
-    if (word) {{
-        await copyText(word.textContent.trim(), button);
+    const words = Array.from(
+        section.querySelectorAll(".trigger-word")
+    ).map(word => word.textContent.trim());
+
+    const text = words.join(", ");
+
+    if (text) {{
+        await copyText(text, button);
     }}
 
 }}
@@ -696,8 +781,9 @@ if (selector.options.length > 0) {{
 </html>
 """
 
-    output = root / "index.html"
+    output = Path(output_path) if output_path is not None else root / "index.html"
 
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(page, encoding="utf-8")
 
     return output
