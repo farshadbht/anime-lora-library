@@ -117,15 +117,15 @@ def generate():
                    data-search="{escape(search_text, quote=True)}"
                    data-folder="{escape(str(character["folder"]), quote=True)}">
 
-                    <span class="character-name">
+                    <span class="character-name" data-sort-value="{escape(character["name"], quote=True)}">
                         {escape(character["name"])}
                     </span>
 
-                    <span class="checkpoint">
+                    <span class="checkpoint" data-sort-value="{escape(checkpoint_text, quote=True)}">
                         {escape(checkpoint_text)}
                     </span>
 
-                    <span class="artist">
+                    <span class="artist" data-sort-value="{escape(artist, quote=True)}">
                         {escape(artist)}
                     </span>
 
@@ -154,10 +154,10 @@ def generate():
                     </span>
                 </summary>
 
-                <div class="column-headings">
-                    <span>Character Name</span>
-                    <span>Checkpoints</span>
-                    <span>Artist Name</span>
+                <div class="column-headings" role="group" aria-label="Sort character list">
+                    <button type="button" class="column-sort" data-sort-key="character" aria-label="Sort by character name" aria-sort="none">Character Name <span class="sort-indicator" aria-hidden="true">↕</span></button>
+                    <button type="button" class="column-sort" data-sort-key="checkpoint" aria-label="Sort by checkpoint" aria-sort="none">Checkpoints <span class="sort-indicator" aria-hidden="true">↕</span></button>
+                    <button type="button" class="column-sort" data-sort-key="author" aria-label="Sort by author" aria-sort="none">Author <span class="sort-indicator" aria-hidden="true">↕</span></button>
                 </div>
 
                 <div class="character-list">
@@ -1200,6 +1200,33 @@ main {{
     border-top: 1px solid #383842;
     border-bottom: 1px solid #383842;
 }}
+.column-sort {{
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    min-width: 0;
+    padding: 3px 4px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: #999;
+    font: inherit;
+    text-align: left;
+    text-transform: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+}}
+.column-sort:hover, .column-sort:focus-visible {{
+    color: #e2d1fa;
+    background: #302b3b;
+    border-color: #51465f;
+    outline: none;
+}}
+.column-sort[aria-sort="ascending"], .column-sort[aria-sort="descending"] {{ color: #d7c1f1; }}
+.sort-indicator {{ color: #8f829f; font-size: 12px; }}
+.column-sort[aria-sort="ascending"] .sort-indicator,
+.column-sort[aria-sort="descending"] .sort-indicator {{ color: #c9a7ff; }}
 
 .character-list {{
     overflow: visible;
@@ -1868,6 +1895,12 @@ civitaiResetSortButton.addEventListener("click",()=>{{
 }});
 
 const LIBRARY_VIEW_STATE_KEY = "anime-lora-library:view-state";
+const SORTABLE_COLUMNS = {{
+    character: ".character-name",
+    checkpoint: ".checkpoint",
+    author: ".artist"
+}};
+let activeSort = {{ key: null, direction: "ascending" }};
 let lastVisitedCharacter = null;
 let lastVisitedCategory = null;
 
@@ -1882,6 +1915,8 @@ function saveLibraryViewState(selectedRow = null) {{
             .filter(section => section.open).map(section => section.dataset.category),
         selectedCharacter: lastVisitedCharacter,
         selectedCategory: lastVisitedCategory,
+        sortKey: activeSort.key,
+        sortDirection: activeSort.direction,
         scrollY: window.scrollY
     }};
     try {{ sessionStorage.setItem(LIBRARY_VIEW_STATE_KEY, JSON.stringify(state)); }}
@@ -1898,7 +1933,12 @@ function restoreLibraryViewState() {{
         typeof state.search === "string" ? state.search : "";
     lastVisitedCharacter = state.selectedCharacter || null;
     lastVisitedCategory = state.selectedCategory || null;
+    if (Object.prototype.hasOwnProperty.call(SORTABLE_COLUMNS, state.sortKey) &&
+        (state.sortDirection === "ascending" || state.sortDirection === "descending")) {{
+        activeSort = {{ key: state.sortKey, direction: state.sortDirection }};
+    }}
     filterLibrary();
+    applyLibrarySort();
 
     const openCategories = new Set(Array.isArray(state.openCategories) ? state.openCategories : []);
     document.querySelectorAll(".anime-section").forEach(section => {{
@@ -1956,6 +1996,44 @@ document.querySelectorAll(".anime-section").forEach(section => {{
     section.addEventListener("toggle", () => saveLibraryViewState());
 }});
 
+function applyLibrarySort() {{
+    document.querySelectorAll(".column-sort").forEach(button => {{
+        const active = button.dataset.sortKey === activeSort.key;
+        button.setAttribute("aria-sort", active ? activeSort.direction : "none");
+        const indicator = button.querySelector(".sort-indicator");
+        if (indicator) indicator.textContent = !active ? "↕" :
+            activeSort.direction === "ascending" ? "↑" : "↓";
+    }});
+
+    if (!activeSort.key) return;
+    const selector = SORTABLE_COLUMNS[activeSort.key];
+    const direction = activeSort.direction === "ascending" ? 1 : -1;
+    document.querySelectorAll(".anime-section .character-list").forEach(list => {{
+        const rows = Array.from(list.querySelectorAll(".character-row"));
+        rows.sort((a, b) => {{
+            const aValue = a.querySelector(selector)?.dataset.sortValue || "";
+            const bValue = b.querySelector(selector)?.dataset.sortValue || "";
+            return aValue.localeCompare(bValue, undefined, {{
+                numeric: true, sensitivity: "base"
+            }}) * direction;
+        }});
+        rows.forEach(row => list.appendChild(row));
+    }});
+}}
+
+document.querySelectorAll(".column-sort").forEach(button => {{
+    button.addEventListener("click", () => {{
+        const key = button.dataset.sortKey;
+        if (activeSort.key === key) {{
+            activeSort.direction = activeSort.direction === "ascending" ? "descending" : "ascending";
+        }} else {{
+            activeSort = {{ key, direction: "ascending" }};
+        }}
+        applyLibrarySort();
+        saveLibraryViewState();
+    }});
+}});
+
 function filterLibrary() {{
     const query = document.getElementById("search").value.toLowerCase().trim();
     let visibleSections = 0;
@@ -1976,6 +2054,7 @@ function filterLibrary() {{
 }}
 
 attachCharacterHoverPreviews();
+applyLibrarySort();
 restoreLibraryViewState();
 window.addEventListener("pageshow", event => {{
     if (event.persisted) restoreLibraryViewState();
