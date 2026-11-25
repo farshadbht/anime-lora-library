@@ -65,5 +65,4 @@ def prepare_user_data(install_root):
     for source in (install_root, local / "Programs" / "Anime LoRA Library",
                    Path("C:/CivitaiDownloader"), Path.home() / "CivitaiDownloader"):
         _merge_root(source, root)
-    os.environ["ANIME_LORA_DATA"] = str(root)
     return root
