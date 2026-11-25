@@ -1163,10 +1163,11 @@ main {{
 .column-headings,
 .character-row {{
     display: grid;
-    grid-template-columns: minmax(150px, 1fr)
-                           minmax(180px, 1.25fr)
-                           minmax(110px, .75fr);
-    gap: 7px;
+    grid-template-columns:
+        minmax(min(150px, 30%), 1fr)
+        minmax(min(180px, 38%), 1.25fr)
+        minmax(min(110px, 22%), .75fr);
+    gap: clamp(4px, .55vw, 7px);
     align-items: center;
     min-width: 0;
 }}
@@ -1273,6 +1274,9 @@ footer {{
 
 @media (max-width: 1050px) {{
     main {{ padding-left: 2.5%; padding-right: 2.5%; }}
+    .online-search-controls {{
+        grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+    }}
     .column-headings,
     .character-row {{
         grid-template-columns: minmax(135px, 1fr)
@@ -1284,6 +1288,7 @@ footer {{
 
 @media (max-width: 760px) {{
     header {{ padding-right: 125px; }}
+    .online-search-controls {{ grid-template-columns: minmax(0, 1fr); }}
     .column-headings,
     .character-row {{
         grid-template-columns: minmax(110px, 1fr)
@@ -1295,6 +1300,7 @@ footer {{
 
 @media (max-width: 520px) {{
     main {{ padding: 12px 10px; }}
+    .column-headings {{ display: none; }}
     .column-headings,
     .character-row {{
         grid-template-columns: minmax(0, 1fr);
