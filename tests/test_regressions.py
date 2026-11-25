@@ -34,6 +34,36 @@ from src.page_extractor import (
 from src import generate_library as library_generator
 
 
+class LibraryRecoveryTests(unittest.TestCase):
+    def test_recover_library_index_registers_archives_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            downloads = Path(temporary) / "downloads"
+            downloads.mkdir()
+            archive = downloads / "ユキ Character"
+            archive.mkdir()
+            (archive / "Metadata.json").write_text(
+                json.dumps({"id": 98765, "name": "Yuki Character - Example Anime"}, ensure_ascii=False),
+                encoding="utf-8"
+            )
+            (archive / "ArchiveIndex.json").write_text(
+                json.dumps({"versions": []}), encoding="utf-8"
+            )
+            library_path = downloads / "library.json"
+            library_path.write_text(json.dumps({"anime": []}), encoding="utf-8")
+
+            with patch.object(library_server_module, "DOWNLOADS", downloads), \
+                 patch.object(library_server_module, "LIBRARY_PATH", library_path), \
+                 patch.object(library_server_module, "generate_offline_site"):
+                first = library_server_module.recover_library_index()
+                second = library_server_module.recover_library_index()
+
+            saved = json.loads(library_path.read_text(encoding="utf-8"))
+            self.assertEqual(first, 1)
+            self.assertEqual(second, 0)
+            self.assertEqual(saved["anime"][0]["name"], "Recovered LoRAs")
+            self.assertEqual(saved["anime"][0]["characters"][0]["folder"], "ユキ Character")
+
+
 class FakeResponse:
     def __init__(self, body=b"", status_code=200, headers=None):
         self.body = body

@@ -45,6 +45,9 @@ def initialize_data():
             encoding="utf-8"
         )
 
+    # Recover archives that survived an update even if the old catalogue did not.
+    recover_library_index()
+
     if not SETTINGS_PATH.exists():
         default_settings = {
             "api_key": "",
@@ -145,6 +148,98 @@ def extract_character_name(model_name):
 
     return name.strip(" #-\\t") or "Unknown Character"
 
+
+
+def recover_library_index():
+    """Register valid local archives missing from library.json without duplicates."""
+    try:
+        library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        library = {"anime": []}
+
+    sections = library.setdefault("anime", [])
+    if not isinstance(sections, list):
+        sections = []
+        library["anime"] = sections
+
+    known_folders = set()
+    known_model_ids = set()
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        for character in section.get("characters", []):
+            if not isinstance(character, dict):
+                continue
+            folder_name = str(character.get("folder", "")).replace("\\", "/")
+            if folder_name:
+                known_folders.add(folder_name.casefold())
+                metadata_path = DOWNLOADS / folder_name / "Metadata.json"
+                if metadata_path.is_file():
+                    try:
+                        model_id = json.loads(metadata_path.read_text(encoding="utf-8")).get("id")
+                        if model_id is not None:
+                            known_model_ids.add(str(model_id))
+                    except (OSError, json.JSONDecodeError, UnicodeError, AttributeError):
+                        pass
+
+    recovered_section = next(
+        (
+            section for section in sections
+            if isinstance(section, dict)
+            and str(section.get("name", "")).casefold() == "recovered loras"
+        ),
+        None
+    )
+    recovered_count = 0
+    for folder in sorted(DOWNLOADS.iterdir(), key=lambda item: item.name.casefold()):
+        if not folder.is_dir() or not (folder / "Metadata.json").is_file():
+            continue
+        if not (folder / "ArchiveIndex.json").is_file() and not (folder / "Versions").is_dir():
+            continue
+
+        relative_folder = folder.relative_to(DOWNLOADS).as_posix()
+        if relative_folder.casefold() in known_folders:
+            continue
+
+        try:
+            metadata = json.loads((folder / "Metadata.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeError):
+            continue
+        if not isinstance(metadata, dict):
+            continue
+
+        model_id = metadata.get("id")
+        if model_id is not None and str(model_id) in known_model_ids:
+            continue
+
+        if recovered_section is None:
+            recovered_section = {"name": "Recovered LoRAs", "characters": []}
+            sections.append(recovered_section)
+
+        model_name = str(metadata.get("name") or folder.name)
+        recovered_section.setdefault("characters", []).append({
+            "name": extract_character_name(model_name),
+            "folder": relative_folder
+        })
+        known_folders.add(relative_folder.casefold())
+        if model_id is not None:
+            known_model_ids.add(str(model_id))
+        recovered_count += 1
+
+        if not (folder / "index.html").is_file():
+            try:
+                generate_offline_site(folder)
+            except Exception as error:
+                print(f"WARNING: Could not recreate offline page for {folder.name}: {error}")
+
+    if recovered_count:
+        LIBRARY_PATH.write_text(
+            json.dumps(library, ensure_ascii=False, indent=2),
+            encoding="utf-8"
+        )
+        print(f"Recovered {recovered_count} local LoRA archive(s) into the library.")
+
+    return recovered_count
 
 
 def add_character(url, anime_name, franchise_type=None, progress_callback=None):
