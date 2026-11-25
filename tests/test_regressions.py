@@ -94,6 +94,13 @@ class UserDataMigrationTests(unittest.TestCase):
 
             self.assertEqual(data_root, local_app_data / "Anime LoRA Library")
             self.assertTrue((data_root / "downloads" / "Existing LoRA" / "Metadata.json").is_file())
+            migrated_index = json.loads(
+                (data_root / "config" / "library.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                migrated_index["anime"][0]["characters"][0]["folder"],
+                "Existing LoRA"
+            )
             settings = data_root / "config" / "settings.json"
             self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["api_key"], "legacy")
             settings.write_text(json.dumps({"api_key": "newer"}), encoding="utf-8")
