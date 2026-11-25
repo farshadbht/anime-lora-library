@@ -159,9 +159,11 @@ def get_initial_window_size():
     except (AttributeError, OSError):
         screen_width, screen_height = 1366, 768
 
-    width = max(800, min(1400, int(screen_width * 0.92)))
-    height = max(560, min(900, int(screen_height * 0.88)))
-    return width, height, (min(960, width), min(640, height))
+    width = min(screen_width, max(640, min(1400, int(screen_width * 0.92))))
+    height = min(screen_height, max(480, min(900, int(screen_height * 0.88))))
+    min_width = min(640, width)
+    min_height = min(480, height)
+    return width, height, (min_width, min_height)
 
 
 def main():
