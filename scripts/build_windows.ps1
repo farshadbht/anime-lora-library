@@ -43,7 +43,7 @@ if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
 Write-Host "Building the Windows desktop application..."
 $PyInstallerArgs = @(
     "-m", "PyInstaller",
-    "--noconfirm", "--clean", "--onedir", "--windowed",
+    "--noconfirm", "--clean", "--onedir", "--contents-directory", ".", "--windowed",
     "--name", "AnimeLoRALibrary",
     "--icon", $IconFile,
     "--distpath", (Join-Path $RepoRoot "dist"),
@@ -67,6 +67,11 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
 $PackagedGenerateLibrary = Join-Path $DistFolder "src\generate_library.py"
 if (!(Test-Path -LiteralPath $PackagedGenerateLibrary)) {
     throw "The frozen application is missing its runtime source fallback: $PackagedGenerateLibrary"
+}
+
+$PackagedCatalogSeed = Join-Path $DistFolder "data\franchise_catalog_seed.json"
+if (!(Test-Path -LiteralPath $PackagedCatalogSeed)) {
+    throw "The frozen application is missing its runtime catalog seed: $PackagedCatalogSeed"
 }
 
 $Compiler = $null
