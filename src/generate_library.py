@@ -834,6 +834,8 @@ deleteForeverButton.addEventListener("click", async () => {
 <style>
 * {{
     box-sizing: border-box;
+    -webkit-user-select: text;
+    user-select: text;
 }}
 
 body {{
@@ -904,7 +906,7 @@ main {{
 .online-search-controls button,#load-more-models {{padding:10px 15px;background:#68449a;border:0;border-radius:5px;color:white;cursor:pointer;font-size:12px;font-weight:bold}}
 .online-search-controls button:disabled,#load-more-models:disabled {{opacity:.5;cursor:wait}}
 .online-search-advanced {{margin-top:10px;color:#bbb;font-size:11px}}
-.online-search-advanced summary {{cursor:pointer;color:#c9a7ff;user-select:none}}
+.online-search-advanced summary {{cursor:pointer;color:#c9a7ff}}
 .online-search-advanced-fields {{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:center;padding:10px 0 2px}}
 .online-search-advanced-fields input[type="text"] {{min-width:0;padding:8px;background:#17171d;border:1px solid #494956;border-radius:5px;color:white;font-size:11px}}
 .online-search-advanced-fields label {{display:flex;align-items:center;gap:6px;white-space:nowrap}}
@@ -1120,7 +1122,7 @@ main {{
     align-items: center;
     gap: 10px;
     padding: 10px 12px;
-    user-select: none;
+
 }}
 
 .anime-section summary::-webkit-details-marker {{
