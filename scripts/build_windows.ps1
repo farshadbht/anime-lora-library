@@ -18,6 +18,10 @@ if (!(Test-Path -LiteralPath $Python)) {
 if (!(Test-Path -LiteralPath $DataFolder)) {
     throw "The application data folder is missing: $DataFolder"
 }
+$GenerateLibraryModule = Join-Path $RepoRoot "src\generate_library.py"
+if (!(Test-Path -LiteralPath $GenerateLibraryModule)) {
+    throw "A required application module is missing: $GenerateLibraryModule"
+}
 foreach ($RequiredAsset in @($LogoFile, $IconPngFile, $IconPreparationScript)) {
     if (!(Test-Path -LiteralPath $RequiredAsset)) {
         throw "A required branding asset is missing: $RequiredAsset"
@@ -44,6 +48,9 @@ $PyInstallerArgs = @(
     "--workpath", (Join-Path $RepoRoot "build"),
     "--specpath", (Join-Path $RepoRoot "build"),
     "--collect-all", "webview",
+    # library_server imports this module at runtime; explicitly collect it so
+    # the frozen onedir build cannot omit it from the application archive.
+    "--hidden-import", "generate_library",
     "--paths", (Join-Path $RepoRoot "src"),
     "--add-data", "$DataFolder;data",
     "--add-data", "$AssetFolder;assets",
