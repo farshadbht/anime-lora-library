@@ -7,18 +7,22 @@ import threading
 
 import webview
 
-# Project locations
+# Keep immutable application assets separate from writable user data.
 if getattr(sys, "frozen", False):
     INSTALL_ROOT = Path(sys.executable).resolve().parent
+    PROJECT_ROOT = Path(getattr(sys, "_MEIPASS", INSTALL_ROOT)).resolve()
     SRC = INSTALL_ROOT / "src"
     sys.path.insert(0, str(SRC))
     from user_data import prepare_user_data
-    PROJECT_ROOT = prepare_user_data(INSTALL_ROOT)
+    DATA_ROOT = prepare_user_data(INSTALL_ROOT)
+    os.environ["ANIME_LORA_HOME"] = str(PROJECT_ROOT)
+    os.environ["ANIME_LORA_DATA"] = str(DATA_ROOT)
 else:
     PROJECT_ROOT = Path(__file__).resolve().parent.parent
     SRC = PROJECT_ROOT / "src"
     sys.path.insert(0, str(SRC))
     os.environ.setdefault("ANIME_LORA_HOME", str(PROJECT_ROOT))
+    os.environ.setdefault("ANIME_LORA_DATA", str(PROJECT_ROOT))
 
 
 import library_server
