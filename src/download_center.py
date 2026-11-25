@@ -1,6 +1,8 @@
+from edit_context_menu import inject_edit_context_menu
+
 def render_download_center_page():
     """Render a central view of active and recent download jobs."""
-    return r'''<!doctype html>
+    page = r'''<!doctype html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -168,4 +170,5 @@ $('refresh').addEventListener('click',refresh);
 refresh();
 </script>
 </body>
-</html>'''
+</html>    return inject_edit_context_menu(page)
+
