@@ -1,4 +1,5 @@
 from pathlib import Path
+import html
 import os
 import socket
 import sys
@@ -14,7 +15,6 @@ else:
 
 os.environ.setdefault("ANIME_LORA_HOME", str(PROJECT_ROOT))
 SRC = PROJECT_ROOT / "src"
-
 sys.path.insert(0, str(SRC))
 
 import library_server
@@ -25,6 +25,63 @@ PORT = 8765
 LIBRARY_URL = f"http://{HOST}:{PORT}/downloads/index.html"
 
 
+SPLASH_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anime LoRA Library</title>
+<style>
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; }
+body {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: #17171d;
+    color: #eeeef4;
+    font-family: Arial, sans-serif;
+}
+.splash { width: min(440px, 84vw); text-align: center; }
+.mark {
+    display: grid;
+    place-items: center;
+    width: 76px;
+    height: 76px;
+    margin: 0 auto 24px;
+    border: 1px solid #68449a;
+    border-radius: 22px;
+    background: #292438;
+    color: #d9c1f4;
+    font-size: 30px;
+    font-weight: bold;
+    box-shadow: 0 12px 40px #0005;
+}
+h1 { margin: 0; font-size: 23px; letter-spacing: .2px; }
+p { margin: 10px 0 25px; color: #9995a6; font-size: 13px; }
+.track { width: 100%; height: 4px; overflow: hidden; border-radius: 8px; background: #302d39; }
+.track::after {
+    display: block; width: 38%; height: 100%; border-radius: inherit;
+    background: linear-gradient(90deg, #68449a, #c9a7ff);
+    content: ""; animation: loading 1.25s ease-in-out infinite;
+}
+@keyframes loading { from { transform: translateX(-110%); } to { transform: translateX(280%); } }
+#status { margin-top: 13px; color: #777382; font-size: 11px; }
+</style>
+</head>
+<body>
+<main class="splash">
+    <div class="mark">A</div>
+    <h1>Anime LoRA Library</h1>
+    <p>Your collection is getting ready.</p>
+    <div class="track" role="progressbar" aria-label="Loading"></div>
+    <div id="status">Preparing your library...</div>
+</main>
+</body>
+</html>
+"""
+
+
 def server_already_running():
     try:
         with socket.create_connection((HOST, PORT), timeout=0.5):
@@ -33,60 +90,67 @@ def server_already_running():
         return False
 
 
-def main():
-    print("Preparing Anime LoRA Library...")
-
-    os.chdir(PROJECT_ROOT)
-
-    # Create missing data folders and default files safely.
-    library_server.initialize_data()
-
-    # Refresh both offline HTML pages.
-    library_server.generate()
-
+def initialize_application(window):
+    """Prepare local data and the HTTP server while the splash screen is visible."""
     server = None
-
-    if server_already_running():
-        print("Existing library server detected. Reusing it.")
-    else:
-        print("Starting library server...")
-
-        from http.server import ThreadingHTTPServer
-
-        server = ThreadingHTTPServer(
-            (HOST, PORT),
-            library_server.LibraryHandler
-        )
-
-        server_thread = threading.Thread(
-            target=server.serve_forever,
-            daemon=True
-        )
-        server_thread.start()
-
-        print("Library server started.")
-
     try:
-        print("Opening desktop application...")
+        os.chdir(PROJECT_ROOT)
+        library_server.initialize_data()
+        library_server.generate()
 
-        window = webview.create_window(
-            title="Anime LoRA Library",
-            url=LIBRARY_URL,
-            width=1400,
-            height=900,
-            min_size=(960, 640),
-            background_color="#17171d"
-        )
+        if server_already_running():
+            print("Existing library server detected. Reusing it.")
+        else:
+            print("Starting library server...")
+            from http.server import ThreadingHTTPServer
 
-        webview.start()
+            server = ThreadingHTTPServer(
+                (HOST, PORT),
+                library_server.LibraryHandler
+            )
+            server_thread = threading.Thread(
+                target=server.serve_forever,
+                daemon=True,
+                name="anime-lora-library-server"
+            )
+            server_thread.start()
 
-    finally:
+        window.load_url(LIBRARY_URL)
+    except Exception as error:
+        print(f"Could not start Anime LoRA Library: {error}")
+        error_message = html.escape(str(error))
+        window.load_html(f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Startup error</title>
+<style>
+body {{ margin:0; padding:48px; background:#17171d; color:#eeeef4; font:14px Arial,sans-serif; }}
+main {{ max-width:680px; margin:auto; padding:24px; background:#22222b; border:1px solid #594044; border-radius:10px; }}
+h1 {{ color:#e6a0a0; font-size:20px; }}
+p {{ color:#bbb; line-height:1.6; overflow-wrap:anywhere; }}
+</style></head>
+<body><main><h1>Anime LoRA Library could not start</h1>
+<p>{error_message}</p>
+<p>Close the application and try again. Your existing library files have not
+been intentionally removed or replaced by this startup screen.</p></main></body></html>""")
         if server is not None:
-            print("Stopping library server...")
             server.shutdown()
             server.server_close()
+        raise
 
-        print("Anime LoRA Library closed.")
+
+def main():
+    print("Launching Anime LoRA Library...")
+    window = webview.create_window(
+        title="Anime LoRA Library",
+        html=SPLASH_HTML,
+        width=1400,
+        height=900,
+        min_size=(960, 640),
+        background_color="#17171d",
+        text_select=True,
+        confirm_close=True
+    )
+    webview.start(initialize_application, args=(window,))
 
 
 if __name__ == "__main__":
