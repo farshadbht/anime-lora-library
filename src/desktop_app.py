@@ -9,13 +9,17 @@ import webview
 
 # Project locations
 if getattr(sys, "frozen", False):
-    PROJECT_ROOT = Path(sys.executable).resolve().parent
+    INSTALL_ROOT = Path(sys.executable).resolve().parent
+    SRC = INSTALL_ROOT / "src"
+    sys.path.insert(0, str(SRC))
+    from user_data import prepare_user_data
+    PROJECT_ROOT = prepare_user_data(INSTALL_ROOT)
 else:
     PROJECT_ROOT = Path(__file__).resolve().parent.parent
+    SRC = PROJECT_ROOT / "src"
+    sys.path.insert(0, str(SRC))
+    os.environ.setdefault("ANIME_LORA_HOME", str(PROJECT_ROOT))
 
-os.environ.setdefault("ANIME_LORA_HOME", str(PROJECT_ROOT))
-SRC = PROJECT_ROOT / "src"
-sys.path.insert(0, str(SRC))
 
 import library_server
 
