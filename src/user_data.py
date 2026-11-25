@@ -52,9 +52,11 @@ def _merge_root(source, target):
                         shutil.copy2(item, dest)
                     except OSError as exc:
                         print(f"WARNING: Data migration skipped {item}: {exc}")
-    library = target / "downloads" / "library.json"
-    for src in (source / "downloads" / "library.json", source / "config" / "library.json"):
-        if src.is_file():
+    # The feature-complete library stores its canonical index under config/.
+    # Merge both legacy layouts into that one index without overwriting entries.
+    library = target / "config" / "library.json"
+    for src in (source / "config" / "library.json", source / "downloads" / "library.json"):
+        if src.is_file() and src.resolve() != library.resolve():
             _merge_library(src, library)
 
 
