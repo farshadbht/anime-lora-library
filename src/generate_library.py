@@ -1355,49 +1355,49 @@ footer {{
 }}
 
 /* The library reflows from its live WebView content width while the window is resized. */
-main { container-type: inline-size; container-name: library-main; }
-.online-search-controls {
+main {{ container-type: inline-size; container-name: library-main; }}
+.online-search-controls {{
     grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(110px, .8fr)) auto;
-}
-.civitai-result {
+}}
+.civitai-result {{
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(130px, .55fr);
     gap: clamp(8px, 1.2cqi, 16px);
-}
-.civitai-result-previews img { height: clamp(110px, 15cqi, 190px); }
-.column-headings, .character-row {
+}}
+.civitai-result-previews img {{ height: clamp(110px, 15cqi, 190px); }}
+.column-headings, .character-row {{
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, .75fr);
     gap: clamp(4px, .7cqi, 8px);
-}
-@container library-main (max-width: 1050px) {
-    main { padding-left: 2.5%; padding-right: 2.5%; }
-    .online-search-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .civitai-result { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
-    .civitai-result-actions { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; }
-    .civitai-result-downloads { width: 100%; text-align: left; }
-    .column-headings, .character-row {
+}}
+@container library-main (max-width: 1050px) {{
+    main {{ padding-left: 2.5%; padding-right: 2.5%; }}
+    .online-search-controls {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+    .civitai-result {{ grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }}
+    .civitai-result-actions {{ grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; }}
+    .civitai-result-downloads {{ width: 100%; text-align: left; }}
+    .column-headings, .character-row {{
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr);
-    }
-}
-@container library-main (max-width: 760px) {
-    .civitai-result { grid-template-columns: minmax(0, 1fr); }
-    .civitai-result-actions { grid-column: 1; }
-    .column-headings, .character-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .column-headings span:last-child, .character-row .artist { display: none; }
-    .add-form, .manage-form { grid-template-columns: minmax(0, 1fr); }
-}
-@container library-main (max-width: 520px) {
-    main { padding: 12px 10px; }
-    .online-search-controls { grid-template-columns: minmax(0, 1fr); }
-    .civitai-result { gap: 10px; }
-    .civitai-result-previews img { height: 120px; }
-    .civitai-result-actions { grid-column: 1; }
-    .civitai-result-downloads { width: auto; margin: 0 auto 0 0; text-align: left; }
-    .civitai-result-action { flex: 1 1 120px; }
-    .column-headings, .character-row { grid-template-columns: minmax(0, 1fr); gap: 3px; }
-    .column-headings span:nth-child(2), .character-row .checkpoint { display: none; }
-    .character-row { padding: 10px; }
-    .hover-preview { width: min(210px, 58vw); max-height: 42vh; }
-}
+    }}
+}}
+@container library-main (max-width: 760px) {{
+    .civitai-result {{ grid-template-columns: minmax(0, 1fr); }}
+    .civitai-result-actions {{ grid-column: 1; }}
+    .column-headings, .character-row {{ grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }}
+    .column-headings span:last-child, .character-row .artist {{ display: none; }}
+    .add-form, .manage-form {{ grid-template-columns: minmax(0, 1fr); }}
+}}
+@container library-main (max-width: 520px) {{
+    main {{ padding: 12px 10px; }}
+    .online-search-controls {{ grid-template-columns: minmax(0, 1fr); }}
+    .civitai-result {{ gap: 10px; }}
+    .civitai-result-previews img {{ height: 120px; }}
+    .civitai-result-actions {{ grid-column: 1; }}
+    .civitai-result-downloads {{ width: auto; margin: 0 auto 0 0; text-align: left; }}
+    .civitai-result-action {{ flex: 1 1 120px; }}
+    .column-headings, .character-row {{ grid-template-columns: minmax(0, 1fr); gap: 3px; }}
+    .column-headings span:nth-child(2), .character-row .checkpoint {{ display: none; }}
+    .character-row {{ padding: 10px; }}
+    .hover-preview {{ width: min(210px, 58vw); max-height: 42vh; }}
+}}
 </style>
 </head>
 
