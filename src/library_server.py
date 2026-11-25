@@ -123,7 +123,8 @@ def initialize_data():
 
 
 def refresh_offline_pages():
-    """Refresh registered archive pages without writing into unregistered folders."""
+    """Refresh registered pages and legacy index files inside managed downloads."""
+
     refreshed = 0
     library = (
         json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
