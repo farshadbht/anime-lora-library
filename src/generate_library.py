@@ -1885,7 +1885,6 @@ document.querySelectorAll(".character-row").forEach(row => {{
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         saveLibraryViewState(row);
     }});
-    row.addEventListener("contextmenu", () => saveLibraryViewState(row));
 }});
 document.querySelectorAll(".anime-section").forEach(section => {{
     section.addEventListener("toggle", () => saveLibraryViewState());
