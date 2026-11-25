@@ -114,7 +114,8 @@ def generate():
             character_rows.append(f"""
                 <a class="character-row"
                    href="{escape(link, quote=True)}"
-                   data-search="{escape(search_text, quote=True)}">
+                   data-search="{escape(search_text, quote=True)}"
+                   data-folder="{escape(str(character["folder"]), quote=True)}">
 
                     <span class="character-name">
                         {escape(character["name"])}
@@ -139,7 +140,8 @@ def generate():
             continue
 
         anime_sections.append(f"""
-            <details class="anime-section">
+            <details class="anime-section"
+                     data-category="{escape(anime["name"], quote=True)}">
                 <summary>
                     <span class="anime-title">
                         {escape(anime["name"])}
@@ -1161,11 +1163,12 @@ main {{
 .column-headings,
 .character-row {{
     display: grid;
-    grid-template-columns: minmax(140px, 1.1fr)
-                           minmax(180px, 1.5fr)
-                           minmax(100px, .8fr);
-    gap: 12px;
+    grid-template-columns: minmax(150px, 1fr)
+                           minmax(180px, 1.25fr)
+                           minmax(110px, .75fr);
+    gap: 7px;
     align-items: center;
+    min-width: 0;
 }}
 
 .column-headings {{
@@ -1188,6 +1191,34 @@ main {{
     color: #ddd;
     text-decoration: none;
     border-bottom: 1px solid #30303a;
+    min-width: 0;
+}}
+
+.character-row > span {{
+    min-width: 0;
+    overflow-wrap: anywhere;
+}}
+
+.character-row.is-last-visited {{
+    background: #30283d;
+    box-shadow: inset 3px 0 #b99ae8;
+}}
+
+.character-row.is-last-visited .character-name::after {{
+    content: "Last opened";
+    display: inline-block;
+    margin-left: 8px;
+    padding: 2px 6px;
+    border: 1px solid #65517c;
+    border-radius: 9px;
+    color: #d7c1f1;
+    font-size: 9px;
+    font-weight: normal;
+    vertical-align: middle;
+}}
+
+.anime-section.has-last-visited > summary {{
+    box-shadow: inset 3px 0 #b99ae8;
 }}
 
 .character-row:last-child {{
@@ -1211,23 +1242,19 @@ main {{
 
 .hover-preview {{
     display: none;
-    position: absolute;
-    left: 100%;
-    top: -35px;
-    width: 170px;
-    max-height: 220px;
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: min(230px, 32vw);
+    max-height: min(300px, 48vh);
     object-fit: contain;
     background: #17171d;
     border: 1px solid #a77bea;
-    border-radius: 5px;
-    padding: 3px;
-    z-index: 100;
-    box-shadow: 0 5px 20px #000a;
+    border-radius: 7px;
+    padding: 4px;
+    z-index: 9999;
+    box-shadow: 0 8px 28px #000c;
     pointer-events: none;
-}}
-
-.character-row:hover .hover-preview {{
-    display: block;
 }}
 
 #empty-message {{
@@ -1244,22 +1271,39 @@ footer {{
     font-size: 10px;
 }}
 
-@media (max-width: 650px) {{
+@media (max-width: 1050px) {{
+    main {{ padding-left: 2.5%; padding-right: 2.5%; }}
     .column-headings,
     .character-row {{
-        grid-template-columns: minmax(90px, 1fr)
-                               minmax(100px, 1.2fr);
+        grid-template-columns: minmax(135px, 1fr)
+                               minmax(150px, 1.1fr)
+                               minmax(95px, .7fr);
+        gap: 6px;
     }}
+}}
 
+@media (max-width: 760px) {{
+    header {{ padding-right: 125px; }}
+    .column-headings,
+    .character-row {{
+        grid-template-columns: minmax(110px, 1fr)
+                               minmax(120px, 1.1fr);
+    }}
     .column-headings span:last-child,
-    .character-row .artist {{
-        display: none;
-    }}
+    .character-row .artist {{ display: none; }}
+}}
 
-    .hover-preview {{
-        left: auto;
-        right: 5px;
+@media (max-width: 520px) {{
+    main {{ padding: 12px 10px; }}
+    .column-headings,
+    .character-row {{
+        grid-template-columns: minmax(0, 1fr);
+        gap: 3px;
     }}
+    .column-headings span:nth-child(2),
+    .character-row .checkpoint {{ display: none; }}
+    .character-row {{ padding: 10px; }}
+    .hover-preview {{ width: min(210px, 58vw); max-height: 42vh; }}
 }}
 </style>
 </head>
@@ -1757,31 +1801,119 @@ civitaiResetSortButton.addEventListener("click",()=>{{
     if(civitaiSearchItems.length)renderCivitaiResults();
 }});
 
+const LIBRARY_VIEW_STATE_KEY = "anime-lora-library:view-state";
+let lastVisitedCharacter = null;
+let lastVisitedCategory = null;
+
+function saveLibraryViewState(selectedRow = null) {{
+    if (selectedRow) {{
+        lastVisitedCharacter = selectedRow.dataset.folder || null;
+        lastVisitedCategory = selectedRow.closest(".anime-section")?.dataset.category || null;
+    }}
+    const state = {{
+        search: document.getElementById("search").value,
+        openCategories: Array.from(document.querySelectorAll(".anime-section"))
+            .filter(section => section.open).map(section => section.dataset.category),
+        selectedCharacter: lastVisitedCharacter,
+        selectedCategory: lastVisitedCategory,
+        scrollY: window.scrollY
+    }};
+    try {{ sessionStorage.setItem(LIBRARY_VIEW_STATE_KEY, JSON.stringify(state)); }}
+    catch (error) {{ /* Keep the library usable if storage is unavailable. */ }}
+}}
+
+function restoreLibraryViewState() {{
+    let state;
+    try {{ state = JSON.parse(sessionStorage.getItem(LIBRARY_VIEW_STATE_KEY) || "null"); }}
+    catch (error) {{ state = null; }}
+    if (!state) return;
+
+    document.getElementById("search").value =
+        typeof state.search === "string" ? state.search : "";
+    lastVisitedCharacter = state.selectedCharacter || null;
+    lastVisitedCategory = state.selectedCategory || null;
+    filterLibrary();
+
+    const openCategories = new Set(Array.isArray(state.openCategories) ? state.openCategories : []);
+    document.querySelectorAll(".anime-section").forEach(section => {{
+        section.open = openCategories.has(section.dataset.category) ||
+            section.dataset.category === lastVisitedCategory;
+        section.classList.toggle("has-last-visited", section.dataset.category === lastVisitedCategory);
+    }});
+    document.querySelectorAll(".character-row").forEach(row => {{
+        row.classList.toggle("is-last-visited", row.dataset.folder === lastVisitedCharacter);
+    }});
+
+    requestAnimationFrame(() => {{
+        window.scrollTo(0, Math.max(0, Number(state.scrollY) || 0));
+        saveLibraryViewState();
+    }});
+}}
+
+function attachCharacterHoverPreviews() {{
+    document.querySelectorAll(".character-row").forEach(row => {{
+        const preview = row.querySelector(".hover-preview");
+        if (!preview) return;
+
+        const movePreview = event => {{
+            const margin = 14;
+            const rect = preview.getBoundingClientRect();
+            const width = rect.width || 230;
+            const height = rect.height || 220;
+            let left = event.clientX + margin;
+            let top = event.clientY + margin;
+            if (left + width > window.innerWidth - 8) left = event.clientX - width - margin;
+            if (top + height > window.innerHeight - 8) top = event.clientY - height - margin;
+            preview.style.left = Math.max(8, left) + "px";
+            preview.style.top = Math.max(8, top) + "px";
+        }};
+
+        row.addEventListener("pointerenter", event => {{
+            if (event.pointerType === "touch") return;
+            preview.style.display = "block";
+            movePreview(event);
+        }});
+        row.addEventListener("pointermove", event => {{
+            if (event.pointerType !== "touch" && preview.style.display === "block") movePreview(event);
+        }});
+        row.addEventListener("pointerleave", () => {{ preview.style.display = "none"; }});
+    }});
+}}
+
+document.querySelectorAll(".character-row").forEach(row => {{
+    row.addEventListener("click", event => {{
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        saveLibraryViewState(row);
+    }});
+}});
+document.querySelectorAll(".anime-section").forEach(section => {{
+    section.addEventListener("toggle", () => saveLibraryViewState());
+}});
+
 function filterLibrary() {{
-    const query = document.getElementById("search")
-        .value.toLowerCase().trim();
-
+    const query = document.getElementById("search").value.toLowerCase().trim();
     let visibleSections = 0;
-
     document.querySelectorAll(".anime-section").forEach(section => {{
         let visibleRows = 0;
-
         section.querySelectorAll(".character-row").forEach(row => {{
             const matches = row.dataset.search.includes(query);
             row.style.display = matches ? "grid" : "none";
-
             if (matches) visibleRows++;
         }});
-
         section.style.display = visibleRows ? "" : "none";
         section.open = query.length > 0 && visibleRows > 0;
-
         if (visibleRows) visibleSections++;
     }});
-
     document.getElementById("empty-message").style.display =
         visibleSections === 0 ? "block" : "none";
+    saveLibraryViewState();
 }}
+
+attachCharacterHoverPreviews();
+restoreLibraryViewState();
+window.addEventListener("pageshow", event => {{
+    if (event.persisted) restoreLibraryViewState();
+}});
 </script>
 
 </body>

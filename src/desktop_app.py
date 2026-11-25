@@ -150,14 +150,29 @@ def shutdown_owned_server():
         OWNED_SERVER = None
 
 
+def get_initial_window_size():
+    """Choose a useful window size that fits the current display without maximizing."""
+    try:
+        import ctypes
+        screen_width = ctypes.windll.user32.GetSystemMetrics(0)
+        screen_height = ctypes.windll.user32.GetSystemMetrics(1)
+    except (AttributeError, OSError):
+        screen_width, screen_height = 1366, 768
+
+    width = max(800, min(1400, int(screen_width * 0.92)))
+    height = max(560, min(900, int(screen_height * 0.88)))
+    return width, height, (min(960, width), min(640, height))
+
+
 def main():
     print("Launching Anime LoRA Library...")
+    width, height, min_size = get_initial_window_size()
     window = webview.create_window(
         title="Anime LoRA Library",
         html=SPLASH_HTML,
-        width=1400,
-        height=900,
-        min_size=(960, 640),
+        width=width,
+        height=height,
+        min_size=min_size,
         background_color="#17171d",
         text_select=True,
         confirm_close=True
