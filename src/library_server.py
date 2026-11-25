@@ -141,7 +141,9 @@ def refresh_offline_pages():
     def is_archive(folder):
         return folder.is_dir() and is_valid_civitai_archive(folder)
 
+    processed_folders = set()
     for folder, entry in registered_entries:
+        processed_folders.add(str(folder.resolve(strict=False)).casefold())
         entry_id = str(entry["id"]) if entry.get("id") else None
         try:
             if entry.get("storage_type") == "external":
@@ -165,7 +167,7 @@ def refresh_offline_pages():
                     expected_id = json.dumps(entry_id)
                     if (
                         f"const MODEL_ENTRY_ID = {expected_id};" in cached_html
-                        and 'href="/downloads/index.html"' in cached_html
+                        and ('href="/downloads/index.html"' in cached_html or 'href="../index.html"' in cached_html)
                     ):
                         continue
                 generate_offline_site(
@@ -196,7 +198,7 @@ def refresh_offline_pages():
                 expected_id = json.dumps(entry_id)
                 if (
                     f"const MODEL_ENTRY_ID = {expected_id};" in page_html
-                    and 'href="/downloads/index.html"' in page_html
+                    and ('href="/downloads/index.html"' in page_html or 'href="../index.html"' in page_html)
                 ):
                     continue
 
@@ -204,6 +206,35 @@ def refresh_offline_pages():
             refreshed += 1
         except Exception as error:
             safe_print(f"WARNING: Could not refresh model page for {folder.name}: {error}")
+    # Refresh legacy index pages only inside the managed downloads directory.
+    # Externally registered folders are handled above and are never rewritten.
+    try:
+        candidates = sorted(DOWNLOADS.iterdir(), key=lambda item: item.name.casefold())
+    except OSError:
+        candidates = []
+    for folder in candidates:
+        if not folder.is_dir():
+            continue
+        folder_key = str(folder.resolve(strict=False)).casefold()
+        if folder_key in processed_folders:
+            continue
+        if not (folder / "Metadata.json").is_file() or not (folder / "ArchiveIndex.json").is_file():
+            continue
+        page_path = folder / "index.html"
+        if not page_path.is_file():
+            continue
+        try:
+            page_html = page_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        if "open-folder-button" in page_html and "open-checkpoint-button" in page_html:
+            continue
+        try:
+            generate_offline_site(folder)
+            refreshed += 1
+        except Exception as error:
+            safe_print(f"WARNING: Could not refresh legacy model page for {folder.name}: {error}")
+
     return refreshed
 
 def mature_content_enabled(settings):
