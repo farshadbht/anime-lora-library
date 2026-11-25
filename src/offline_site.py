@@ -549,7 +549,7 @@ footer {{
 <header>
 
     <div class="header-actions">
-        <a class="back-button" href="/downloads/index.html">&#8592; Back to Library</a>
+        <a class="back-button" href="../index.html">&#8592; Back to Library</a>
         <button class="open-folder-button" type="button"
                 onclick="openModelFolder(this)">Open LoRA Folder</button>
         <button class="open-checkpoint-button" type="button"
@@ -612,6 +612,8 @@ const MODEL_FOLDER = {model_folder_name};
 const MODEL_ENTRY_ID = {model_entry_id};
 if (window.location.protocol === "file:") {{
     document.querySelector(".back-button").href = "../index.html";
+}} else {{
+    document.querySelector(".back-button").href = "/downloads/index.html";
 }}
 
 async function openModelFolder(button) {{
