@@ -675,7 +675,8 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 encoding="utf-8"
             )
 
-            with patch.object(library_server_module, "DOWNLOADS", downloads):
+            with patch.object(library_server_module, "DOWNLOADS", downloads), \\
+                 patch.object(library_server_module, "LIBRARY_PATH", downloads / "library.json"):
                 with patch.object(
                     library_server_module,
                     "generate_offline_site",
