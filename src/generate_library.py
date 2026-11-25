@@ -3,7 +3,10 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 from html import escape
+from app_paths import resolve_data_root
 from franchise_catalog import load_catalog
+from console_output import safe_print
+from edit_context_menu import inject_edit_context_menu
 
 PROJECT_ROOT = Path(
     os.environ.get(
@@ -12,43 +15,135 @@ PROJECT_ROOT = Path(
     )
 ).resolve()
 
-ROOT = PROJECT_ROOT / "downloads"
-CONFIG = ROOT / "library.json"
+DATA_ROOT = resolve_data_root(PROJECT_ROOT)
+ROOT = DATA_ROOT / "downloads"
+CONFIG = DATA_ROOT / "config" / "library.json"
+
+
+def character_folder(character):
+    stored = character.get("storage_path")
+    if isinstance(stored, str) and stored.strip():
+        return Path(stored).expanduser().resolve(strict=False)
+    folder = Path(character.get("folder", ""))
+    return folder.resolve(strict=False) if folder.is_absolute() else (ROOT / folder).resolve(strict=False)
+
+
+def _entry_is_inside_download_root(character):
+    try:
+        character_folder(character).relative_to(ROOT.resolve(strict=False))
+        return True
+    except ValueError:
+        return False
+
+
+def character_page_url(character):
+    raw_entry_id = character.get("id")
+    entry_id = quote(str(raw_entry_id)) if raw_entry_id else ""
+    if entry_id and (
+        character.get("storage_type") == "external"
+        or character.get("page_cache")
+        or character.get("storage_path")
+    ):
+        return "/library-pages/" + entry_id + "/index.html"
+    if character.get("storage_path") and not _entry_is_inside_download_root(character):
+        return "/_library/" + entry_id + "/index.html"
+    folder = Path(character.get("folder", ""))
+    if folder.is_absolute():
+        return "/_library/" + entry_id + "/index.html"
+    return "/downloads/" + local_url(folder / "index.html")
+
+
+def character_file_url(character, path):
+    if character.get("storage_type") == "external" or (
+        character.get("storage_path") and not _entry_is_inside_download_root(character)
+    ):
+        root = character_folder(character)
+        relative = Path(path).resolve(strict=False).relative_to(root)
+        return "/library-files/" + quote(str(character.get("id") or "")) + "/" + "/".join(
+            quote(part) for part in relative.parts
+        )
+    return "/downloads/" + local_url(Path(path).relative_to(ROOT))
 
 
 def local_url(path):
     return "/".join(quote(part) for part in path.parts)
 
 
-def get_model_info(folder):
+def get_model_info(folder, character=None):
+    """Read model metadata defensively; imported folders may contain malformed JSON."""
+    def clean_labels(values):
+        if not isinstance(values, list):
+            return []
+        return [
+            str(value).strip()
+            for value in values
+            if isinstance(value, (str, int, float)) and str(value).strip()
+        ]
+
+    def creator_name(data):
+        creator = data.get("creator") if isinstance(data, dict) else None
+        if isinstance(creator, dict):
+            return str(creator.get("username") or "Unknown")
+        return str(creator) if creator else "Unknown"
+
     metadata_path = folder / "Metadata.json"
+    if metadata_path.is_file():
+        try:
+            data = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = (character or {}).get("metadata")
+    else:
+        data = (character or {}).get("metadata")
 
-    if not metadata_path.exists():
-        return [], "Unknown", None
+    if not isinstance(data, dict):
+        data = {}
 
-    data = json.loads(metadata_path.read_text(encoding="utf-8"))
-
-    checkpoints = data.get("baseModels", [])
+    checkpoints = clean_labels(data.get("baseModels"))
+    if not checkpoints and character:
+        checkpoint_files = character.get("checkpoint_files", [])
+        if isinstance(checkpoint_files, list):
+            checkpoints = [
+                Path(value).name
+                for value in checkpoint_files
+                if isinstance(value, str) and value.strip()
+            ]
 
     if not checkpoints:
         versions_folder = folder / "Versions"
-        if versions_folder.exists():
+        if versions_folder.is_dir():
             for version_file in versions_folder.glob("*/VersionMetadata.json"):
-                version_data = json.loads(
-                    version_file.read_text(encoding="utf-8")
-                )
+                try:
+                    version_data = json.loads(
+                        version_file.read_text(encoding="utf-8")
+                    )
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if not isinstance(version_data, dict):
+                    continue
                 base = version_data.get("baseModel")
-                if base and base not in checkpoints:
-                    checkpoints.append(base)
+                if isinstance(base, (str, int, float)) and str(base).strip():
+                    label = str(base).strip()
+                    if label not in checkpoints:
+                        checkpoints.append(label)
 
-    artist = data.get("creator", {}).get("username", "Unknown")
-
-    return checkpoints, artist, data
+    return checkpoints, creator_name(data), data
 
 
 def generate():
     data = json.loads(CONFIG.read_text(encoding="utf-8"))
-    catalog_path = PROJECT_ROOT / "config" / "franchise_catalog.json"
+    data_root = resolve_data_root(PROJECT_ROOT)
+    settings_path = data_root / "config" / "settings.json"
+    settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
+    download_directory = str(ROOT)
+    managed_roots = [ROOT.resolve(strict=False)]
+    for configured_root in settings.get("managed_download_directories", []):
+        try:
+            candidate_root = Path(configured_root).expanduser().resolve(strict=False)
+            if candidate_root not in managed_roots:
+                managed_roots.append(candidate_root)
+        except (TypeError, OSError):
+            continue
+    catalog_path = data_root / "config" / "franchise_catalog.json"
     catalog_seed_path = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
     franchise_catalog = load_catalog(
         catalog_path,
@@ -70,15 +165,15 @@ def generate():
         valid_count = 0
 
         for character in anime.get("characters", []):
-            folder = ROOT / character["folder"]
+            folder = character_folder(character)
             index_page = folder / "index.html"
             versions_folder = folder / "Versions"
 
-            if not index_page.exists():
-                print(f"WARNING: Missing index.html: {folder}")
+            if not index_page.exists() and character.get("storage_type") != "external":
+                safe_print(f"WARNING: Missing index.html: {folder}")
                 continue
 
-            checkpoints, artist, metadata = get_model_info(folder)
+            checkpoints, artist, metadata = get_model_info(folder, character)
 
             checkpoint_text = (
                 " / ".join(checkpoints) if checkpoints else "Unknown"
@@ -91,19 +186,39 @@ def generate():
                     if p.is_file() and p.suffix.lower()
                     in (".png", ".jpg", ".jpeg", ".webp")
                 )
+            elif character.get("storage_type") == "external" and folder.exists():
+                images = sorted(
+                    p for p in folder.rglob("*")
+                    if p.is_file() and p.suffix.lower()
+                    in (".png", ".jpg", ".jpeg", ".webp")
+                )
 
             preview_html = ""
             if images:
-                image_url = local_url(images[0].relative_to(ROOT))
+                if character.get("storage_type") == "external" or (
+                    character.get("storage_path") and not _entry_is_inside_download_root(character)
+                ):
+                    image_url = character_file_url(character, images[0])
+                else:
+                    image_url = local_url(
+                        images[0].resolve(strict=False).relative_to(
+                            ROOT.resolve(strict=False)
+                        )
+                    )
                 preview_html = (
                     f'<img class="hover-preview" '
                     f'src="{escape(image_url, quote=True)}" '
                     f'alt="" loading="lazy">'
                 )
 
-            link = local_url(
-                Path(character["folder"]) / "index.html"
-            )
+            if character.get("storage_type") == "external":
+                link = character_page_url(character)
+            elif character.get("storage_path") and not _entry_is_inside_download_root(character):
+                link = character_page_url(character)
+            elif Path(character.get("folder", "")).is_absolute():
+                link = character_page_url(character)
+            else:
+                link = local_url(Path(character["folder"]) / "index.html")
 
             search_text = (
                 character["name"] + " " +
@@ -114,18 +229,17 @@ def generate():
             character_rows.append(f"""
                 <a class="character-row"
                    href="{escape(link, quote=True)}"
-                   data-search="{escape(search_text, quote=True)}"
-                   data-folder="{escape(str(character["folder"]), quote=True)}">
+                   data-search="{escape(search_text, quote=True)}">
 
-                    <span class="character-name" data-sort-value="{escape(character["name"], quote=True)}">
+                    <span class="character-name">
                         {escape(character["name"])}
                     </span>
 
-                    <span class="checkpoint" data-sort-value="{escape(checkpoint_text, quote=True)}">
+                    <span class="checkpoint">
                         {escape(checkpoint_text)}
                     </span>
 
-                    <span class="artist" data-sort-value="{escape(artist, quote=True)}">
+                    <span class="artist">
                         {escape(artist)}
                     </span>
 
@@ -140,8 +254,7 @@ def generate():
             continue
 
         anime_sections.append(f"""
-            <details class="anime-section"
-                     data-category="{escape(anime["name"], quote=True)}">
+            <details class="anime-section">
                 <summary>
                     <span class="anime-title">
                         {escape(anime["name"])}
@@ -154,10 +267,10 @@ def generate():
                     </span>
                 </summary>
 
-                <div class="column-headings" role="group" aria-label="Sort character list">
-                    <button type="button" class="column-sort" data-sort-key="character" aria-label="Sort by character name" aria-sort="none">Character Name <span class="sort-indicator" aria-hidden="true">↕</span></button>
-                    <button type="button" class="column-sort" data-sort-key="checkpoint" aria-label="Sort by checkpoint" aria-sort="none">Checkpoints <span class="sort-indicator" aria-hidden="true">↕</span></button>
-                    <button type="button" class="column-sort" data-sort-key="author" aria-label="Sort by author" aria-sort="none">Author <span class="sort-indicator" aria-hidden="true">↕</span></button>
+                <div class="column-headings">
+                    <span>Character Name</span>
+                    <span>Checkpoints</span>
+                    <span>Artist Name</span>
                 </div>
 
                 <div class="character-list">
@@ -170,20 +283,57 @@ def generate():
     for anime in data.get("anime", []):
         characters = []
         for character in anime.get("characters", []):
-            character_folder = ROOT / character["folder"]
-            versions_folder = character_folder / "Versions"
+            character_folder_path = character_folder(character)
+            versions_folder = character_folder_path / "Versions"
             preview = None
             if versions_folder.exists():
                 preview_files = sorted(
                     path for path in versions_folder.rglob("*")
                     if path.is_file() and path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
                 )
-                if preview_files:
-                    preview = "/downloads/" + local_url(preview_files[0].relative_to(ROOT))
+            elif character.get("storage_type") == "external" and character_folder_path.exists():
+                preview_files = sorted(
+                    path for path in character_folder_path.rglob("*")
+                    if path.is_file() and path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+                )
+            else:
+                preview_files = []
+            if preview_files:
+                if character.get("storage_type") == "external" or (
+                    character.get("storage_path") and not _entry_is_inside_download_root(character)
+                ):
+                    preview = character_file_url(character, preview_files[0])
+                else:
+                    preview = "/downloads/" + local_url(
+                        preview_files[0].resolve(strict=False).relative_to(
+                            ROOT.resolve(strict=False)
+                        )
+                    )
+            checkpoint_values = character.get("checkpoint_files")
+            if not isinstance(checkpoint_values, list) or not checkpoint_values:
+                checkpoint_values = (
+                    list(versions_folder.glob("*/Files/*.safetensors"))
+                    if versions_folder.is_dir() else []
+                )
+            has_safetensors = False
+            for checkpoint_value in checkpoint_values:
+                candidate = Path(checkpoint_value)
+                if not candidate.is_absolute():
+                    candidate = character_folder_path / candidate
+                try:
+                    if candidate.is_file() and candidate.suffix.casefold() == ".safetensors":
+                        has_safetensors = True
+                        break
+                except OSError:
+                    continue
             characters.append({
+                "id": character.get("id", character["folder"]),
                 "name": character["name"], "folder": character["folder"],
+                "location": character.get("storage_path") or character["folder"],
+                "storage_type": character.get("storage_type", "managed"),
                 "preview": preview,
-                "url": "/downloads/" + local_url(Path(character["folder"]) / "index.html")
+                "has_safetensors": has_safetensors,
+                "url": character_page_url(character)
             })
         manage_entries.append({
             "anime": anime["name"],
@@ -209,36 +359,40 @@ def generate():
 
     archived_models = []
     library_folders = {
-        character.get("folder")
+        str(character_folder(character).resolve(strict=False))
         for anime in data.get("anime", [])
         for character in anime.get("characters", [])
     }
+    seen_archives = set()
 
-    for folder in sorted(ROOT.iterdir(), key=lambda item: item.name.casefold()):
-        if not folder.is_dir():
+    for managed_root in managed_roots:
+        if not managed_root.is_dir():
             continue
-        if not (folder / "Metadata.json").is_file():
-            continue
-        if not (folder / "ArchiveIndex.json").is_file():
-            continue
+        for folder in sorted(managed_root.iterdir(), key=lambda item: item.name.casefold()):
+            if not folder.is_dir():
+                continue
+            resolved_folder = folder.resolve(strict=False)
+            folder_key = str(resolved_folder).casefold()
+            if folder_key in seen_archives:
+                continue
+            if not (folder / "Metadata.json").is_file() or not (folder / "ArchiveIndex.json").is_file():
+                continue
 
-        try:
-            metadata = json.loads(
-                (folder / "Metadata.json").read_text(encoding="utf-8")
-            )
-        except (OSError, json.JSONDecodeError):
-            continue
+            try:
+                metadata = json.loads(
+                    (folder / "Metadata.json").read_text(encoding="utf-8")
+                )
+            except (OSError, json.JSONDecodeError):
+                continue
 
-        raw_name = str(metadata.get("name") or folder.name)
-        display_name = raw_name.split("/", 1)[0].strip()
-        if not display_name:
-            display_name = folder.name
-
-        archived_models.append({
-            "name": display_name,
-            "folder": folder.name,
-            "in_library": folder.name in library_folders
-        })
+            raw_name = str(metadata.get("name") or folder.name)
+            display_name = raw_name.split("/", 1)[0].strip() or folder.name
+            archived_models.append({
+                "name": display_name,
+                "folder": str(resolved_folder),
+                "in_library": str(resolved_folder) in library_folders
+            })
+            seen_archives.add(folder_key)
 
     archive_options = "".join(
         f'<option value="{escape(item["folder"], quote=True)}">'
@@ -288,6 +442,20 @@ header {
 }
 h1 { margin: 0 0 5px; font-size: 23px; }
 .subtitle { color: #999; font-size: 12px; }
+.header-brand {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+}
+.app-logo {
+    display: block;
+    width: auto;
+    height: 58px;
+    max-width: 150px;
+    object-fit: contain;
+}
+.header-copy { min-width: 0; }
 .back-link {
     color: #d8c2f4;
     text-decoration: none;
@@ -375,11 +543,12 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 .move-panel h2 { color: #8ed4c9; }
 .move-actions {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr auto;
+    grid-template-columns: repeat(5,minmax(0,1fr)) auto;
     gap: 10px;
 }
 .move-button { background: #347e75; }
 .move-button:hover:not(:disabled) { background: #41988d; }
+.move-actions input,.move-actions select{min-width:0;padding:10px;background:#17171d;border:1px solid #494956;border-radius:6px;color:white;font-size:12px}
 
 .archive-actions {
     display: grid;
@@ -409,13 +578,18 @@ footer {
 .inventory-toolbar{display:flex;gap:9px;margin-bottom:13px;flex-wrap:wrap}
 .inventory-toolbar input,.inventory-toolbar select,.catalog-search{min-width:0;padding:11px;background:#17171d;border:1px solid #494956;border-radius:6px;color:#eee;font-size:12px}
 .inventory-toolbar input{flex:1;min-width:190px}.inventory-toolbar select{min-width:170px}
+.bulk-toolbar{display:grid;grid-template-columns:auto minmax(160px,1fr) minmax(180px,1fr) auto;gap:8px;align-items:center;margin:0 0 13px;padding:10px;background:#20202a;border:1px solid #383842;border-radius:8px;color:#aaa;font-size:11px}
+.bulk-toolbar input,.bulk-toolbar select{min-width:0;padding:9px;background:#17171d;border:1px solid #494956;border-radius:6px;color:#eee;font-size:11px}
+.inventory-select{display:flex;align-items:center;gap:6px;margin-bottom:7px;color:#aaa;font-size:10px}
+.inventory-select input{accent-color:#9b76c8}
+@media(max-width:760px){.bulk-toolbar{grid-template-columns:1fr 1fr}.bulk-toolbar span{grid-column:1/-1}}
 .inventory-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:11px}
 .inventory-card{overflow:hidden;background:#22222b;border:1px solid #383842;border-radius:9px;min-width:0}
 .inventory-card img,.inventory-card-placeholder{display:block;width:100%;height:135px;object-fit:contain;background:#17171d}
 .inventory-card-placeholder{display:grid;place-items:center;color:#777;font-size:28px}
 .inventory-card-body{padding:10px}.inventory-card-title{display:block;color:#e2d1fa;font-weight:bold;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .inventory-card-meta{margin-top:6px;color:#999;font-size:10px;line-height:1.5}
-.inventory-card-actions{margin-top:9px}.inventory-card-actions a{color:#c9a7ff;font-size:11px;text-decoration:none}
+.inventory-card-actions{margin-top:9px}.inventory-card-actions a{color:#c9a7ff;font-size:11px;text-decoration:none}.inventory-card-actions button{display:inline-block;margin:7px 0 0;padding:6px 8px;border:1px solid #51465f;border-radius:5px;background:#302a3a;color:#d8c2f4;font-size:10px;cursor:pointer}.inventory-card-actions button:disabled{opacity:.4;cursor:not-allowed}
 .inventory-empty{padding:24px;text-align:center;color:#999;background:#20202a;border:1px dashed #494956;border-radius:8px}
 .inventory-pagination{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:13px;color:#999;font-size:11px}
 .inventory-pagination button{background:#393044;color:#ddd}
@@ -424,42 +598,32 @@ footer {
 .franchise-card strong{display:block;color:#e0d0f5;font-size:13px;margin-bottom:7px}
 .franchise-card span{color:#999;font-size:11px}.franchise-card .franchise-count{float:right;color:#c9a7ff}
 .catalog-search{width:100%;margin-bottom:11px}
-@media(max-width:900px){.workspace{grid-template-columns:1fr}.manage-nav{position:static;grid-template-columns:repeat(4,minmax(0,1fr))}.manage-nav button{justify-content:center;padding:10px 5px}.manage-nav .nav-label{display:none}.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.storage-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:9px}
+.storage-row input,.import-footer input,.import-footer select{min-width:0;padding:11px;background:#17171d;border:1px solid #494956;border-radius:6px;color:#eee;font-size:12px}
+.import-footer{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,1fr) auto;gap:9px;margin-top:14px}
+.import-candidate{display:flex;align-items:center;gap:10px;padding:11px;background:#20202a;border:1px solid #383842;border-radius:7px}
+.import-candidate input{width:17px;height:17px}.import-candidate-main{min-width:0;flex:1}.import-candidate strong{display:block;overflow-wrap:anywhere}.import-candidate small{display:block;color:#999;margin-top:4px}
+.import-candidate.duplicate{border-color:#8b5c35}.import-candidate .duplicate-label{color:#e5b47a}
+.franchise-card{position:relative;padding-right:85px}.franchise-edit{position:absolute;right:10px;top:10px;padding:6px 9px;background:#393044;color:#e2d1fa;font-size:10px}
+@media(max-width:650px){.storage-row,.import-footer{grid-template-columns:1fr}.import-candidate{align-items:flex-start}.franchise-card{padding-right:13px}.franchise-edit{position:static;margin-top:8px}}
+@media(max-width:900px){.workspace{grid-template-columns:1fr}.manage-nav{position:static;grid-template-columns:repeat(5,minmax(0,1fr))}.manage-nav button{justify-content:center;padding:10px 5px}.manage-nav .nav-label{display:none}.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.inventory-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.inventory-card img,.inventory-card-placeholder{height:105px}}
 
 @media (max-width: 760px) {
     .form-grid, .archive-actions, .move-actions { grid-template-columns: 1fr; }
     .header-inner { align-items: flex-start; flex-direction: column; }
 }
-
-/* Resize with the actual content area, not only the monitor's viewport. */
-main { container-type: inline-size; container-name: library-main; }
-@container library-main (max-width: 900px) {
-    .workspace { grid-template-columns: 1fr; gap: 12px; }
-    .manage-nav { position: static; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .manage-nav button { justify-content: center; padding: 10px 5px; }
-    .manage-nav .nav-label { display: none; }
-    .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container library-main (max-width: 680px) {
-    .form-grid, .archive-actions, .move-actions { grid-template-columns: minmax(0, 1fr); }
-    .inventory-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
-    .inventory-toolbar input, .inventory-toolbar select { min-width: 0; width: 100%; }
-    .inventory-grid, .franchise-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 155px), 1fr)); }
-}
-@container library-main (max-width: 420px) {
-    .panel { padding: 14px; }
-    .overview-stat { padding: 11px; }
-    .overview-stat strong { font-size: 19px; }
-}
 </style>
 </head>
 <body>
 <header>
     <div class="header-inner">
-        <div>
-            <h1>Manage Library</h1>
-            <div class="subtitle">Organize characters, restore archives, and manage storage</div>
+        <div class="header-brand">
+            <img class="app-logo" src="/app-assets/app_logo.png" alt="Anime LoRA Library">
+            <div class="header-copy">
+                <h1>Manage Library</h1>
+                <div class="subtitle">Organize characters, restore archives, and manage storage</div>
+            </div>
         </div>
         <a class="back-link" href="index.html">&#8592; Back to Library</a>
     </div>
@@ -473,6 +637,8 @@ main { container-type: inline-size; container-name: library-main; }
         <button type="button" data-view="characters"><span class="nav-icon">▣</span><span class="nav-label">Characters</span></button>
         <button type="button" data-view="franchises"><span class="nav-icon">◈</span><span class="nav-label">Franchises</span></button>
         <button type="button" data-view="archives"><span class="nav-icon">▤</span><span class="nav-label">Archives</span></button>
+        <button type="button" data-view="import"><span class="nav-icon">⇧</span><span class="nav-label">Import</span></button>
+        <button type="button" data-view="settings"><span class="nav-icon">⚙</span><span class="nav-label">Civitai API Key</span></button>
       </nav>
       <div class="workspace-content">
         <section class="view-section active" id="view-overview">
@@ -483,11 +649,19 @@ main { container-type: inline-size; container-name: library-main; }
             <div class="overview-stat"><strong>__ARCHIVE_COUNT__</strong><span>Downloaded archives</span></div>
             <div class="overview-stat"><strong>__UNASSIGNED_COUNT__</strong><span>Archives outside library</span></div>
           </div>
-          <div class="overview-note"><strong>Quick guide</strong><br>Characters lets you browse the collection and open character pages. Franchises shows your unified source catalog. Archives contains restore and permanent-delete controls. Removing a character from the library never deletes its downloaded archive.</div>
+          <div class="overview-note"><strong>Quick guide</strong><br>Characters lets you browse the collection and open character pages. Franchises shows your unified source catalog. Archives contains restore and permanent-delete controls. Import registers existing folders without moving their files.</div>
+          <section class="panel" style="margin-top:16px"><h2>Managed download location</h2><p class="panel-description">New Civitai downloads are saved here. Existing library entries keep their current locations when this setting changes.</p>
+            <div class="storage-row"><input id="download-directory" type="text" value="__DOWNLOAD_DIRECTORY__" placeholder="C:\\Models\\AnimeLoRA"><button class="restore-button" id="browse-storage-button" type="button">Browse</button><button class="restore-button" id="save-storage-button" type="button">Save Location</button></div>
+            <div class="status" id="storage-status">Current managed download location.</div>
+          </section>
+          <section class="panel"><h2>Library health</h2><p class="panel-description">Check registered folders and checkpoint references. This scan never moves or deletes files.</p>
+            <button class="restore-button" id="health-check-button" type="button">Run Health Check</button><div class="status" id="health-status">No health check has been run in this session.</div>
+          </section>
         </section>
         <section class="view-section" id="view-characters">
           <h2 class="overview-heading">Character collection</h2>
           <div class="inventory-toolbar"><input type="search" id="inventory-search" placeholder="Search characters, franchises, or folders..."><select id="inventory-franchise"><option value="">All franchises</option></select></div>
+          <div class="bulk-toolbar"><span id="bulk-selection-count">0 selected</span><input id="bulk-target-franchise" type="text" placeholder="Move selected to franchise..."><select id="bulk-target-type"><option value="">Choose type if new...</option>__FRANCHISE_TYPE_OPTIONS__</select><button class="move-button" id="bulk-move-button" type="button" disabled>Move Selected</button></div>
           <div class="inventory-grid" id="inventory-grid"></div><div class="inventory-pagination" id="inventory-pagination"></div>
           <section class="panel remove-panel" style="margin-top:18px">
             <h2>Remove from library</h2><p class="panel-description">This removes the character listing only. Downloaded archives and files remain safe.</p>
@@ -495,13 +669,29 @@ main { container-type: inline-size; container-name: library-main; }
             <div class="status" id="remove-status">Your downloaded archives are preserved when you remove a character here.</div>
           </section>
           <section class="panel move-panel"><h2>Move Character</h2><p class="panel-description">Move a character between franchises without changing downloaded files.</p>
-            <div class="move-actions"><select id="move-source-anime"><option value="">From franchise...</option></select><select id="move-character" disabled><option value="">Select character...</option></select><select id="move-target-anime" disabled><option value="">To franchise...</option></select><button class="move-button" type="button" id="move-button" disabled>Move Character</button></div>
+            <div class="move-actions"><select id="move-source-anime"><option value="">From franchise...</option></select><select id="move-character" disabled><option value="">Select character...</option></select><select id="move-target-anime" disabled><option value="">Existing destination...</option></select><input id="move-new-franchise" type="text" placeholder="Or new destination..."><select id="move-new-franchise-type"><option value="">Type if new...</option>__FRANCHISE_TYPE_OPTIONS__</select><button class="move-button" type="button" id="move-button" disabled>Move Character</button></div>
             <div class="status" id="move-status">Archive, LoRA files, images, and metadata remain untouched.</div>
           </section>
         </section>
         <section class="view-section" id="view-franchises">
-          <h2 class="overview-heading">Franchise &amp; source catalog</h2><p class="panel-description">Your unified catalog across anime, games, movies, books, comics, and other sources.</p>
+          <h2 class="overview-heading">Franchise &amp; source catalog</h2><p class="panel-description">Edit franchise names, types and aliases. Renaming a franchise also updates its library section.</p>
+          <button class="restore-button" type="button" id="create-franchise-button" style="margin-bottom:12px">＋ Create Franchise</button>
           <input class="catalog-search" type="search" id="franchise-search" placeholder="Find a franchise or alias..."><div class="franchise-grid" id="franchise-grid"></div><div class="inventory-empty" id="franchise-empty" hidden>No matching franchises.</div>
+          <div class="status" id="franchise-status">Use Edit on a franchise card to change its name, type or aliases.</div>
+        </section>
+        <section class="view-section" id="view-import">
+          <h2 class="overview-heading">Import existing LoRAs</h2>
+          <p class="panel-description">Register existing model folders without copying, moving, renaming or modifying their source files. Enter a local folder path and scan it first.</p>
+          <section class="panel">
+            <div class="storage-row"><input id="import-folder" type="text" value="{escape(str(ROOT), quote=True)}" placeholder="C:\\Models\\My LoRAs"><button class="restore-button" id="browse-import-button" type="button">Browse</button><button class="restore-button" id="scan-download-button" type="button" data-folder="{escape(str(ROOT), quote=True)}">Scan Download Folder</button><button class="restore-button" id="scan-import-button" type="button">Scan Folder</button></div>
+            <div class="status" id="import-status">Folder scanning is local. Root-level loose checkpoints become individual entries; checkpoint files grouped inside a child model folder become one entry.</div>
+            <div id="import-candidates" style="display:grid;gap:8px;margin-top:12px"></div>
+            <div class="import-footer" id="import-footer" hidden>
+              <input id="import-franchise" type="text" placeholder="Franchise / source name">
+              <select id="import-franchise-type"><option value="">Choose type if creating a new franchise...</option>__FRANCHISE_TYPE_OPTIONS__</select>
+              <button class="move-button" id="import-selected-button" type="button">Import Selected</button>
+            </div>
+          </section>
         </section>
         <section class="view-section" id="view-archives">
           <h2 class="overview-heading">Archives &amp; trash</h2>
@@ -509,6 +699,24 @@ main { container-type: inline-size; container-name: library-main; }
             <div class="archive-actions"><select id="archive-character"><option value="">Select an archived character...</option>__ARCHIVE_OPTIONS__</select><select id="restore-anime"><option value="">Restore into franchise...</option>__RESTORE_ANIME_OPTIONS__</select><button class="restore-button" type="button" id="restore-button" disabled>Restore to Library</button><button class="delete-button" type="button" id="delete-forever-button" disabled>Delete Forever</button></div>
             <div class="status" id="archive-status">Restoring does not download anything again. Permanent deletion cannot be undone.</div>
             <div class="warning">Permanent deletion removes the selected archive folder, including LoRA files, images, descriptions, metadata, and its offline character page. You will be asked to confirm twice.</div>
+          </section>
+        </section>
+        <section class="view-section" id="view-settings">
+          <h2 class="overview-heading">Civitai API Key</h2>
+          <section class="panel">
+            <h2>Civitai API Key</h2>
+            <p class="panel-description">A key is needed for authenticated downloads. You can add, replace, test or remove it at any time. The key is stored locally in your settings file and is never displayed again after saving.</p>
+            <div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center">
+              <input id="api-key-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Civitai API key" style="flex:1;min-width:220px;padding:11px;background:#17171d;border:1px solid #494956;border-radius:6px;color:white;font-size:13px">
+              <button class="restore-button" id="api-key-visibility" type="button">Show</button>
+            </div>
+            <div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:12px">
+              <button class="move-button" id="api-key-save" type="button">Save Key</button>
+              <button class="restore-button" id="api-key-test" type="button">Test Connection</button>
+              <button class="remove-button" id="api-key-clear" type="button">Remove Key</button>
+            </div>
+            <div class="status" id="api-key-status" role="status">Checking whether an API key is configured...</div>
+            <p class="panel-description" style="margin-top:14px;margin-bottom:0">To create a key, sign in to <a href="https://civitai.com/user/account" target="_blank" rel="noopener noreferrer" style="color:#d8c2f4">Civitai account settings</a> and find the API Keys section. Keep the key private. It is stored as plain text in your local settings file, so protect that file and do not share it.</p>
           </section>
         </section>
       </div>
@@ -526,12 +734,24 @@ const manageData = JSON.parse(document.getElementById("manage-data").textContent
 const archiveData = JSON.parse(document.getElementById("archive-data").textContent);
 const franchiseData = JSON.parse(document.getElementById("franchise-data").textContent);
 
+function activateManageView(view) {
+    const button = document.querySelector('.manage-nav button[data-view="' + view + '"]');
+    if (!button) return false;
+    document.querySelectorAll(".manage-nav button").forEach(item => item.classList.toggle("active", item === button));
+    document.querySelectorAll(".view-section").forEach(section => section.classList.toggle("active", section.id === "view-" + view));
+    return true;
+}
 document.querySelectorAll(".manage-nav button").forEach(button => {
-    button.addEventListener("click", () => {
-        document.querySelectorAll(".manage-nav button").forEach(item => item.classList.toggle("active", item === button));
-        document.querySelectorAll(".view-section").forEach(section => section.classList.toggle("active", section.id === "view-" + button.dataset.view));
-    });
+    button.addEventListener("click", () => activateManageView(button.dataset.view));
 });
+
+const requestedView = new URLSearchParams(window.location.search).get("view");
+if (requestedView === "settings" && activateManageView(requestedView)) {
+    document.title = "Civitai API Key";
+    document.querySelector("header h1").textContent = "Civitai API Key";
+    document.querySelector("header .subtitle").textContent = "Manage your Civitai authentication key";
+    document.querySelector("main > .intro").hidden = true;
+}
 function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
 }
@@ -542,17 +762,40 @@ const inventoryGrid = document.getElementById("inventory-grid");
 const inventoryPagination = document.getElementById("inventory-pagination");
 let inventoryPage = 0;
 const inventoryPageSize = 48;
+const selectedCharacterIds=new Set();
+const bulkMoveButton=document.getElementById("bulk-move-button");
+function updateBulkSelection(){
+ document.getElementById("bulk-selection-count").textContent=selectedCharacterIds.size+" selected";
+ bulkMoveButton.disabled=selectedCharacterIds.size===0||!document.getElementById("bulk-target-franchise").value.trim();
+}
 manageData.forEach(entry => { const option=document.createElement("option"); option.value=entry.anime; option.textContent=entry.anime+" · "+entry.type; inventoryFranchise.appendChild(option); });
 function renderInventory() {
     const q=inventorySearch.value.trim().toLowerCase(), f=inventoryFranchise.value;
-    const filtered=allCharacters.filter(x=>(!f||x.anime===f)&&(!q||[x.name,x.anime,x.folder].join(" ").toLowerCase().includes(q)));
+    const filtered=allCharacters.filter(x=>(!f||x.anime===f)&&(!q||[x.name,x.anime,x.folder,x.location].join(" ").toLowerCase().includes(q)));
     const pages=Math.max(1,Math.ceil(filtered.length/inventoryPageSize)); inventoryPage=Math.min(inventoryPage,pages-1);
     const shown=filtered.slice(inventoryPage*inventoryPageSize,(inventoryPage+1)*inventoryPageSize); inventoryGrid.innerHTML="";
     if(!shown.length){inventoryGrid.innerHTML='<div class="inventory-empty">No characters match your search.</div>';}
     shown.forEach(x=>{
         const card=document.createElement("article"); card.className="inventory-card";
         const media=x.preview?'<img loading="lazy" src="'+x.preview.replace(/"/g,"&quot;")+'" alt="">':'<div class="inventory-card-placeholder">▣</div>';
-        card.innerHTML=media+'<div class="inventory-card-body"><a class="inventory-card-title" href="'+x.url.replace(/"/g,"&quot;")+'">'+escapeHtml(x.name)+'</a><div class="inventory-card-meta">'+escapeHtml(x.anime)+'<br>'+escapeHtml(x.type)+'<br>'+escapeHtml(x.folder)+'</div><div class="inventory-card-actions"><a href="'+x.url.replace(/"/g,"&quot;")+'">Open character page ↗</a></div></div>';
+        card.innerHTML=media+'<div class="inventory-card-body"><label class="inventory-select"><input type="checkbox" class="inventory-entry-check" value="'+escapeHtml(x.id)+'"> Select for bulk move</label><a class="inventory-card-title" href="'+x.url.replace(/"/g,"&quot;")+'">'+escapeHtml(x.name)+'</a><div class="inventory-card-meta">'+escapeHtml(x.anime)+'<br>'+escapeHtml(x.type)+'<br>'+escapeHtml(x.storage_type==="external"?"External: "+x.location:x.folder)+'</div><div class="inventory-card-actions"><a href="'+x.url.replace(/"/g,"&quot;")+'">Open character page ↗</a><button type="button" class="open-safetensors-folder" '+(x.has_safetensors?'':'disabled')+'>Open Safetensors Folder</button></div></div>';
+        const entryCheck=card.querySelector(".inventory-entry-check");
+        entryCheck.checked=selectedCharacterIds.has(String(x.id));
+        entryCheck.addEventListener("change",()=>{if(entryCheck.checked)selectedCharacterIds.add(String(x.id));else selectedCharacterIds.delete(String(x.id));updateBulkSelection();});
+        const checkpointButton=card.querySelector(".open-safetensors-folder");
+        checkpointButton.addEventListener("click",async event=>{
+            event.preventDefault();event.stopPropagation();
+            if(checkpointButton.disabled)return;
+            const originalText=checkpointButton.textContent;
+            checkpointButton.disabled=true;checkpointButton.textContent="Opening...";
+            try{
+                const response=await fetch("/open-folder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entry_id:x.id,target:"checkpoints"})});
+                const result=await response.json();
+                if(!response.ok||!result.success)throw new Error(result.error||"Could not open the Safetensors folder.");
+                checkpointButton.textContent="Folder Opened";
+            }catch(error){window.alert(error.message);checkpointButton.textContent=originalText;}
+            finally{checkpointButton.disabled=false;}
+        });
         inventoryGrid.appendChild(card);
     });
     inventoryPagination.innerHTML=""; const label=document.createElement("span");
@@ -564,16 +807,187 @@ function renderInventory() {
 }
 inventorySearch.addEventListener("input",()=>{inventoryPage=0;renderInventory();});
 inventoryFranchise.addEventListener("change",()=>{inventoryPage=0;renderInventory();});renderInventory();
+document.getElementById("bulk-target-franchise").addEventListener("input",updateBulkSelection);
+bulkMoveButton.addEventListener("click",async()=>{
+ const target_franchise=document.getElementById("bulk-target-franchise").value.trim();
+ const target_type=document.getElementById("bulk-target-type").value;
+ if(!target_franchise||!selectedCharacterIds.size)return;
+ if(!window.confirm("Move "+selectedCharacterIds.size+" selected character(s) to "+target_franchise+"?\\n\\nDownloaded files will remain untouched."))return;
+ bulkMoveButton.disabled=true;const status=document.getElementById("move-status");status.textContent="Moving selected characters...";
+ try{const response=await fetch("/move-characters",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({target_franchise,entry_ids:Array.from(selectedCharacterIds),target_type})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Bulk move failed.");
+ status.textContent=result.moved.length+" character(s) moved to "+result.target_franchise+". Downloaded files were not changed. Refreshing...";
+ setTimeout(()=>window.location.reload(),1100);
+ }catch(error){status.textContent="ERROR: "+error.message;updateBulkSelection();}
+});
 
 const franchiseGrid=document.getElementById("franchise-grid"), franchiseEmpty=document.getElementById("franchise-empty");
+async function editFranchise(item){
+ const name=window.prompt("Franchise name:",item.name);if(name===null)return;
+ const type=window.prompt("Franchise type:",item.type);if(type===null)return;
+ const aliasesText=window.prompt("Aliases, separated by commas:",(item.aliases||[]).join(", "));if(aliasesText===null)return;
+ const status=document.getElementById("franchise-status");
+ try{const response=await fetch("/edit-franchise",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({current_name:item.name,name,type,aliases:aliasesText.split(",").map(value=>value.trim()).filter(Boolean)})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Update failed.");
+ status.textContent="Updated "+result.franchise.name+". Refreshing...";setTimeout(()=>window.location.reload(),900);
+ }catch(error){status.textContent="ERROR: "+error.message;}
+}
 function renderFranchises(){
     const q=document.getElementById("franchise-search").value.trim().toLowerCase();
     const matches=franchiseData.filter(x=>[x.name,x.type,...(x.aliases||[])].join(" ").toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name));
     franchiseGrid.innerHTML="";
-    matches.forEach(x=>{const card=document.createElement("article");card.className="franchise-card";card.innerHTML='<span class="franchise-count">'+x.count+' characters</span><strong>'+escapeHtml(x.name)+'</strong><span>'+escapeHtml(x.type)+((x.aliases||[]).length?' · '+x.aliases.length+' aliases':'')+'</span>';franchiseGrid.appendChild(card);});
+    matches.forEach(x=>{const card=document.createElement("article");card.className="franchise-card";card.innerHTML='<span class="franchise-count">'+x.count+' characters</span><strong>'+escapeHtml(x.name)+'</strong><span>'+escapeHtml(x.type)+((x.aliases||[]).length?' · '+x.aliases.length+' aliases':'')+'</span><br><button type="button" class="franchise-edit">Edit</button>';card.querySelector("button").addEventListener("click",()=>editFranchise(x));franchiseGrid.appendChild(card);});
     franchiseEmpty.hidden=matches.length>0;
 }
 document.getElementById("franchise-search").addEventListener("input",renderFranchises);renderFranchises();
+
+
+// Native folder selection in PyWebView, with a manual path fallback in browser mode.
+async function chooseFolderInto(input){
+ try{
+  if(window.pywebview&&window.pywebview.api&&window.pywebview.api.select_folder){
+   const selected=await window.pywebview.api.select_folder();if(selected)input.value=selected;
+  }else{
+   const selected=window.prompt("Enter or paste a folder path:",input.value);if(selected)input.value=selected;
+  }
+ }catch(error){window.alert("Folder selection failed: "+error.message);}
+}
+document.getElementById("browse-storage-button").addEventListener("click",()=>chooseFolderInto(document.getElementById("download-directory")));
+document.getElementById("browse-import-button").addEventListener("click",()=>chooseFolderInto(document.getElementById("import-folder")));
+
+// Managed storage location
+const storageInput=document.getElementById("download-directory");
+const storageButton=document.getElementById("save-storage-button");
+const storageStatus=document.getElementById("storage-status");
+storageButton.addEventListener("click",async()=>{
+ const download_directory=storageInput.value.trim();if(!download_directory)return;
+ storageButton.disabled=true;storageStatus.textContent="Saving location...";
+ try{const response=await fetch("/storage-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({download_directory})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not save location.");
+ storageInput.value=result.download_directory;storageStatus.textContent="Saved. New downloads will use this location. Existing files remain where they are. Refreshing...";
+ setTimeout(()=>window.location.reload(),1000);
+ }catch(error){storageStatus.textContent="ERROR: "+error.message;}finally{storageButton.disabled=false;}
+});
+
+// Read-only library health scan
+document.getElementById("health-check-button").addEventListener("click",async event=>{
+ const button=event.currentTarget,status=document.getElementById("health-status");button.disabled=true;status.textContent="Checking registered folders and files...";
+ try{const response=await fetch("/library-health",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Health check failed.");
+ status.textContent=result.issue_count===0?"Healthy: "+result.checked_entries+" entries checked; no missing folders or checkpoint files found.":result.issue_count+" issue(s) found across "+result.checked_entries+" entries:\\n"+result.issues.map(item=>item.name+": "+item.issue+" — "+(item.path||item.details||"")).join("\\n");
+ }catch(error){status.textContent="ERROR: "+error.message;}finally{button.disabled=false;}
+});
+
+// Civitai API key management. The saved key is never loaded into the browser.
+const apiKeyInput=document.getElementById("api-key-input");
+const apiKeyStatus=document.getElementById("api-key-status");
+const apiKeySave=document.getElementById("api-key-save");
+const apiKeyTest=document.getElementById("api-key-test");
+const apiKeyClear=document.getElementById("api-key-clear");
+const apiKeyVisibility=document.getElementById("api-key-visibility");
+let apiKeyConfigured=false;
+async function loadApiKeyStatus(){
+ try{const response=await fetch("/app-settings");const result=await response.json();
+  if(!response.ok||!result.success)throw new Error("Could not load application settings.");
+  apiKeyConfigured=result.api_key_configured===true;
+  apiKeyStatus.textContent=apiKeyConfigured?"A Civitai API key is saved locally. For security, its value is not shown here.":"No API key is configured. You can still browse public model information; authenticated downloads may require a key.";
+ }catch(error){apiKeyStatus.textContent="ERROR: "+error.message;}
+}
+apiKeyVisibility.addEventListener("click",()=>{const showing=apiKeyInput.type==="text";apiKeyInput.type=showing?"password":"text";apiKeyVisibility.textContent=showing?"Show":"Hide";});
+async function sendApiKeyAction(action){
+ const api_key=apiKeyInput.value.trim();
+ const response=await fetch("/api-key",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,api_key})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"API key operation failed.");return result;
+}
+apiKeySave.addEventListener("click",async()=>{
+ if(!apiKeyInput.value.trim()){apiKeyStatus.textContent="Enter a new key before saving.";return;}
+ apiKeySave.disabled=true;apiKeyStatus.textContent="Saving the API key locally...";
+ try{await sendApiKeyAction("save");apiKeyInput.value="";apiKeyConfigured=true;apiKeyStatus.textContent="API key saved. Test the connection to verify it.";}
+ catch(error){apiKeyStatus.textContent="ERROR: "+error.message;}finally{apiKeySave.disabled=false;}
+});
+apiKeyTest.addEventListener("click",async()=>{
+ apiKeyTest.disabled=true;apiKeyStatus.textContent="Contacting Civitai to validate the key...";
+ try{const result=await sendApiKeyAction("test");apiKeyStatus.textContent="Connection successful. Authenticated as "+result.username+".";
+ }catch(error){apiKeyStatus.textContent="ERROR: "+error.message;}finally{apiKeyTest.disabled=false;}
+});
+apiKeyClear.addEventListener("click",async()=>{
+ if(!apiKeyConfigured&&!apiKeyInput.value.trim()){apiKeyStatus.textContent="No saved API key to remove.";return;}
+ if(!window.confirm("Remove the saved Civitai API key from this computer?"))return;
+ apiKeyClear.disabled=true;apiKeyStatus.textContent="Removing the saved key...";
+ try{await sendApiKeyAction("clear");apiKeyInput.value="";apiKeyConfigured=false;apiKeyStatus.textContent="Saved API key removed. Public browsing remains available.";
+ }catch(error){apiKeyStatus.textContent="ERROR: "+error.message;}finally{apiKeyClear.disabled=false;}
+});
+loadApiKeyStatus();
+
+// External LoRA import review
+let importCandidates=[];
+const importFolder=document.getElementById("import-folder"),importStatus=document.getElementById("import-status");
+const importList=document.getElementById("import-candidates"),importFooter=document.getElementById("import-footer");
+const scanImportButton=document.getElementById("scan-import-button"),importSelectedButton=document.getElementById("import-selected-button");
+const scanDownloadButton=document.getElementById("scan-download-button");
+scanDownloadButton.addEventListener("click",()=>{importFolder.value=scanDownloadButton.dataset.folder||importFolder.value;scanImportButton.click();});
+function formatBytes(bytes){if(bytes<1024)return bytes+" B";const units=["KB","MB","GB","TB"];let value=bytes/1024,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return value.toFixed(1)+" "+units[index];}
+scanImportButton.addEventListener("click",async()=>{
+ const folder=importFolder.value.trim();if(!folder)return;
+ scanImportButton.disabled=true;importStatus.textContent="Scanning folders...";importList.innerHTML="";importFooter.hidden=true;
+ try{const response=await fetch("/scan-import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({folder})});
+ const result=await response.json();if(!response.ok||!result.candidates)throw new Error(result.error||"Folder scan failed.");
+ importCandidates=result.candidates;
+ const invalidFolders=result.invalid_folders||[];
+ const warnings=result.warnings||[];
+ const duplicateCount=importCandidates.filter(candidate=>candidate.is_duplicate).length;
+ importStatus.textContent=importCandidates.length+" model candidate(s), "+result.checkpoint_count+" checkpoint file(s), "+formatBytes(result.total_bytes)+", "+duplicateCount+" duplicate(s), "+invalidFolders.length+" invalid folder(s), "+warnings.length+" metadata warning(s).";
+ importCandidates.forEach(candidate=>{
+  const label=document.createElement("label");label.className="import-candidate"+(candidate.is_duplicate?" duplicate":"");
+  const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.value=candidate.candidate_key;checkbox.checked=!candidate.is_duplicate;checkbox.disabled=candidate.is_duplicate;
+  const main=document.createElement("span");main.className="import-candidate-main";
+  const title=document.createElement("strong");title.textContent=candidate.name;
+  const detail=document.createElement("small");detail.textContent=candidate.file_count+" checkpoint file(s) · "+formatBytes(candidate.total_bytes)+" · "+(candidate.group_kind==="loose_file"?"Loose checkpoint":"Model folder");
+  main.append(title,detail);
+  if(candidate.is_duplicate){const duplicate=document.createElement("small");duplicate.className="duplicate-label";duplicate.textContent="Duplicate: "+candidate.duplicates.map(item=>item.kind.replaceAll("_"," ")).join(", ");main.append(duplicate);}
+  label.append(checkbox,main);importList.appendChild(label);
+ });
+ invalidFolders.forEach(folder=>{
+  const item=document.createElement("div");item.className="import-candidate";
+  const main=document.createElement("span");main.className="import-candidate-main";
+  const title=document.createElement("strong");title.textContent=folder.name||folder.folder||"Unrecognized folder";
+  const detail=document.createElement("small");detail.textContent=folder.reason||"No usable checkpoint files were found.";
+  main.append(title,detail);item.appendChild(main);importList.appendChild(item);
+ });
+ warnings.forEach(warning=>{
+  const item=document.createElement("div");item.className="import-candidate";
+  const main=document.createElement("span");main.className="import-candidate-main";
+  const title=document.createElement("strong");title.textContent="Metadata warning: "+(warning.name||warning.folder||"Model folder");
+  const detail=document.createElement("small");detail.textContent=warning.reason||"Some metadata could not be read.";
+  main.append(title,detail);item.appendChild(main);importList.appendChild(item);
+ });
+ importFooter.hidden=!importCandidates.some(candidate=>!candidate.is_duplicate);
+ }catch(error){importStatus.textContent="ERROR: "+error.message;importCandidates=[];}finally{scanImportButton.disabled=false;}
+});
+importSelectedButton.addEventListener("click",async()=>{
+ const folder=importFolder.value.trim(),anime=document.getElementById("import-franchise").value.trim();
+ const candidate_keys=Array.from(importList.querySelectorAll('input[type="checkbox"]:checked')).map(input=>input.value);
+ const franchise_type=document.getElementById("import-franchise-type").value;
+ if(!candidate_keys.length||!anime){importStatus.textContent="Select at least one non-duplicate entry and enter a franchise name.";return;}
+ importSelectedButton.disabled=true;importStatus.textContent="Registering selected models...";
+ try{const response=await fetch("/import-models",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({folder,candidate_keys,anime,franchise_type})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Import failed.");
+ importStatus.textContent=result.imported_count+" model(s) registered. "+result.skipped_count+" duplicate(s) skipped. Original files were not moved or modified. Refreshing...";
+ setTimeout(()=>window.location.reload(),1200);
+ }catch(error){importStatus.textContent="ERROR: "+error.message;}finally{importSelectedButton.disabled=false;}
+});
+
+// Franchise creation
+document.getElementById("create-franchise-button").addEventListener("click",async()=>{
+ const name=window.prompt("New franchise / source name:");if(!name)return;
+ const type=window.prompt("Type (Anime / Manga, Video Game, Movie, TV Series, Book / Novel, Comic, Original Work, Other):","Anime / Manga");if(!type)return;
+ const status=document.getElementById("franchise-status");
+ try{const response=await fetch("/create-franchise",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,type})});
+ const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Creation failed.");
+ status.textContent="Created "+result.franchise.name+". Refreshing...";setTimeout(()=>window.location.reload(),900);
+ }catch(error){status.textContent="ERROR: "+error.message;}
+});
+
 
 const animeSelect = document.getElementById("remove-anime");
 const characterSelect = document.getElementById("remove-character");
@@ -641,6 +1055,8 @@ document.getElementById("remove-character-form").addEventListener("submit", asyn
 const moveSourceSelect = document.getElementById("move-source-anime");
 const moveCharacterSelect = document.getElementById("move-character");
 const moveTargetSelect = document.getElementById("move-target-anime");
+const moveNewFranchiseInput = document.getElementById("move-new-franchise");
+const moveNewFranchiseType = document.getElementById("move-new-franchise-type");
 const moveButton = document.getElementById("move-button");
 const moveStatus = document.getElementById("move-status");
 
@@ -661,7 +1077,7 @@ function updateMoveChoices() {
     if (sourceEntry) {
         sourceEntry.characters.forEach(character => {
             const option = document.createElement("option");
-            option.value = character.folder;
+            option.value = character.id;
             option.textContent = character.name;
             moveCharacterSelect.appendChild(option);
         });
@@ -676,6 +1092,9 @@ function updateMoveChoices() {
 
     moveCharacterSelect.disabled = !sourceEntry || sourceEntry.characters.length === 0;
     moveTargetSelect.disabled = !sourceEntry || manageData.length < 2;
+    moveNewFranchiseInput.disabled = !sourceEntry;
+    moveNewFranchiseInput.value = "";
+    moveNewFranchiseType.value = "";
     moveButton.disabled = true;
 }
 
@@ -683,27 +1102,33 @@ function updateMoveButton() {
     moveButton.disabled = !(
         moveSourceSelect.value &&
         moveCharacterSelect.value &&
-        moveTargetSelect.value &&
-        moveSourceSelect.value !== moveTargetSelect.value
+        (moveTargetSelect.value || moveNewFranchiseInput.value.trim()) &&
+        (!moveTargetSelect.value || moveSourceSelect.value !== moveTargetSelect.value)
     );
 }
 
 moveSourceSelect.addEventListener("change", updateMoveChoices);
 moveCharacterSelect.addEventListener("change", updateMoveButton);
-moveTargetSelect.addEventListener("change", updateMoveButton);
+moveTargetSelect.addEventListener("change",()=>{if(moveTargetSelect.value)moveNewFranchiseInput.value="";updateMoveButton();});
+moveNewFranchiseInput.addEventListener("input",()=>{if(moveNewFranchiseInput.value.trim())moveTargetSelect.value="";updateMoveButton();});
 
 moveButton.addEventListener("click", async () => {
-    const sourceAnime = moveSourceSelect.value;
-    const targetAnime = moveTargetSelect.value;
-    const folder = moveCharacterSelect.value;
+    const targetAnime = moveNewFranchiseInput.value.trim() || moveTargetSelect.value;
+    const targetType = moveNewFranchiseInput.value.trim() ? moveNewFranchiseType.value : "";
+    const entryId = moveCharacterSelect.value;
     const character = moveCharacterSelect.options[
         moveCharacterSelect.selectedIndex
     ].textContent;
 
-    if (!sourceAnime || !targetAnime || !folder || sourceAnime === targetAnime) return;
+    if (!moveSourceSelect.value || !entryId || !targetAnime) return;
+    if (targetAnime.toLowerCase() === moveSourceSelect.value.toLowerCase()) return;
+    if (moveNewFranchiseInput.value.trim() && !targetType) {
+        moveStatus.textContent = "Choose a franchise type for the new destination.";
+        return;
+    }
 
     if (!window.confirm(
-        'Move "' + character + '" from "' + sourceAnime +
+        'Move "' + character + '" from "' + moveSourceSelect.value +
         '" to "' + targetAnime + '"?\\n\\n' +
         'The downloaded archive and all files will remain untouched.'
     )) return;
@@ -713,27 +1138,20 @@ moveButton.addEventListener("click", async () => {
     moveStatus.textContent = "Updating franchise categories...";
 
     try {
-        const response = await fetch("/move-character", {
+        const response = await fetch("/move-characters", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                source_anime: sourceAnime,
-                target_anime: targetAnime,
-                folder: folder
+                target_franchise: targetAnime,
+                target_type: targetType,
+                entry_ids: [entryId]
             })
         });
-
         const result = await response.json();
-        if (!response.ok || !result.success) {
-            throw new Error(result.error || "Move failed.");
-        }
-
-        moveStatus.textContent =
-            result.character + " was moved from " +
-            result.source_anime + " to " + result.target_anime +
-            ". Archive preserved. Refreshing...";
-
-        setTimeout(() => window.location.reload(), 1200);
+        if (!response.ok || !result.success) throw new Error(result.error || "Move failed.");
+        moveStatus.textContent = result.moved.length + " character moved to " +
+            result.target_franchise + ". Archive preserved. Refreshing...";
+        setTimeout(() => window.location.reload(), 1000);
     } catch (error) {
         moveStatus.textContent = "ERROR: " + error.message;
         moveButton.textContent = "Move Character";
@@ -840,6 +1258,11 @@ deleteForeverButton.addEventListener("click", async () => {
         .replace("__MANAGE_DATA__", manage_data)
         .replace("__ARCHIVE_DATA__", archive_data)
         .replace("__FRANCHISE_DATA__", franchise_manage_data)
+        .replace("__DOWNLOAD_DIRECTORY__", escape(download_directory, quote=True))
+        .replace("__FRANCHISE_TYPE_OPTIONS__", "".join(
+            f'<option value="{escape(kind, quote=True)}">{escape(kind)}</option>'
+            for kind in ("Anime / Manga", "Video Game", "Movie", "TV Series", "Book / Novel", "Comic", "Original Work", "Other")
+        ))
         .replace("__CHARACTER_COUNT__", str(sum(len(item["characters"]) for item in manage_entries)))
         .replace("__FRANCHISE_COUNT__", str(len(franchise_catalog)))
         .replace("__ARCHIVE_COUNT__", str(len(archived_models)))
@@ -857,8 +1280,6 @@ deleteForeverButton.addEventListener("click", async () => {
 <style>
 * {{
     box-sizing: border-box;
-    -webkit-user-select: text;
-    user-select: text;
 }}
 
 body {{
@@ -876,9 +1297,31 @@ header {{
     border-bottom: 1px solid #383842;
 }}
 
+.header-brand {{
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+}}
+
+.app-logo {{
+    display: block;
+    width: auto;
+    height: 58px;
+    max-width: 150px;
+    object-fit: contain;
+}}
+
+.header-copy {{ min-width: 0; }}
+
 header h1 {{
     font-size: 22px;
     margin: 0 0 5px;
+}}
+
+@media (max-width: 640px) {{
+    .header-brand {{ gap: 10px; }}
+    .app-logo {{ height: 44px; max-width: 112px; }}
 }}
 
 header p {{
@@ -887,11 +1330,18 @@ header p {{
     font-size: 12px;
 }}
 
-.manage-link {{
+.header-actions {{
     position: absolute;
     right: 4%;
     top: 50%;
     transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}}
+
+.manage-link {{
+    position: static;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -929,7 +1379,7 @@ main {{
 .online-search-controls button,#load-more-models {{padding:10px 15px;background:#68449a;border:0;border-radius:5px;color:white;cursor:pointer;font-size:12px;font-weight:bold}}
 .online-search-controls button:disabled,#load-more-models:disabled {{opacity:.5;cursor:wait}}
 .online-search-advanced {{margin-top:10px;color:#bbb;font-size:11px}}
-.online-search-advanced summary {{cursor:pointer;color:#c9a7ff}}
+.online-search-advanced summary {{cursor:pointer;color:#c9a7ff;user-select:none}}
 .online-search-advanced-fields {{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:center;padding:10px 0 2px}}
 .online-search-advanced-fields input[type="text"] {{min-width:0;padding:8px;background:#17171d;border:1px solid #494956;border-radius:5px;color:white;font-size:11px}}
 .online-search-advanced-fields label {{display:flex;align-items:center;gap:6px;white-space:nowrap}}
@@ -1033,17 +1483,15 @@ main {{
 .franchise-type-label {{margin-left:10px;padding:3px 7px;border:1px solid #51465f;border-radius:10px;color:#c9a7ff;font-size:10px;font-weight:normal;vertical-align:middle}}
 
 @media (max-width: 750px) {{
-    header {{
-        padding-right: 145px;
+    .header-actions {{
+        position: static;
+        transform: none;
+        margin-top: 14px;
+        flex-wrap: wrap;
     }}
 
     .manage-link {{
-        right: 4%;
         padding: 8px 10px;
-    }}
-
-    .manage-link span:last-child {{
-        display: none;
     }}
 
     .add-form {{
@@ -1145,7 +1593,7 @@ main {{
     align-items: center;
     gap: 10px;
     padding: 10px 12px;
-
+    user-select: none;
 }}
 
 .anime-section summary::-webkit-details-marker {{
@@ -1184,12 +1632,11 @@ main {{
 .column-headings,
 .character-row {{
     display: grid;
-    grid-template-columns: minmax(150px, 1fr)
-                           minmax(180px, 1.25fr)
-                           minmax(110px, .75fr);
-    gap: 7px;
+    grid-template-columns: minmax(140px, 1.1fr)
+                           minmax(180px, 1.5fr)
+                           minmax(100px, .8fr);
+    gap: 12px;
     align-items: center;
-    min-width: 0;
 }}
 
 .column-headings {{
@@ -1200,33 +1647,6 @@ main {{
     border-top: 1px solid #383842;
     border-bottom: 1px solid #383842;
 }}
-.column-sort {{
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 6px;
-    min-width: 0;
-    padding: 3px 4px;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    color: #999;
-    font: inherit;
-    text-align: left;
-    text-transform: inherit;
-    white-space: nowrap;
-    cursor: pointer;
-}}
-.column-sort:hover, .column-sort:focus-visible {{
-    color: #e2d1fa;
-    background: #302b3b;
-    border-color: #51465f;
-    outline: none;
-}}
-.column-sort[aria-sort="ascending"], .column-sort[aria-sort="descending"] {{ color: #d7c1f1; }}
-.sort-indicator {{ color: #8f829f; font-size: 12px; }}
-.column-sort[aria-sort="ascending"] .sort-indicator,
-.column-sort[aria-sort="descending"] .sort-indicator {{ color: #c9a7ff; }}
 
 .character-list {{
     overflow: visible;
@@ -1239,34 +1659,6 @@ main {{
     color: #ddd;
     text-decoration: none;
     border-bottom: 1px solid #30303a;
-    min-width: 0;
-}}
-
-.character-row > span {{
-    min-width: 0;
-    overflow-wrap: anywhere;
-}}
-
-.character-row.is-last-visited {{
-    background: #30283d;
-    box-shadow: inset 3px 0 #b99ae8;
-}}
-
-.character-row.is-last-visited .character-name::after {{
-    content: "Last opened";
-    display: inline-block;
-    margin-left: 8px;
-    padding: 2px 6px;
-    border: 1px solid #65517c;
-    border-radius: 9px;
-    color: #d7c1f1;
-    font-size: 9px;
-    font-weight: normal;
-    vertical-align: middle;
-}}
-
-.anime-section.has-last-visited > summary {{
-    box-shadow: inset 3px 0 #b99ae8;
 }}
 
 .character-row:last-child {{
@@ -1290,19 +1682,23 @@ main {{
 
 .hover-preview {{
     display: none;
-    position: fixed;
-    left: 0;
-    top: 0;
-    width: min(230px, 32vw);
-    max-height: min(300px, 48vh);
+    position: absolute;
+    left: 100%;
+    top: -35px;
+    width: 170px;
+    max-height: 220px;
     object-fit: contain;
     background: #17171d;
     border: 1px solid #a77bea;
-    border-radius: 7px;
-    padding: 4px;
-    z-index: 9999;
-    box-shadow: 0 8px 28px #000c;
+    border-radius: 5px;
+    padding: 3px;
+    z-index: 100;
+    box-shadow: 0 5px 20px #000a;
     pointer-events: none;
+}}
+
+.character-row:hover .hover-preview {{
+    display: block;
 }}
 
 #empty-message {{
@@ -1319,84 +1715,22 @@ footer {{
     font-size: 10px;
 }}
 
-@media (max-width: 1050px) {{
-    main {{ padding-left: 2.5%; padding-right: 2.5%; }}
+@media (max-width: 650px) {{
     .column-headings,
     .character-row {{
-        grid-template-columns: minmax(135px, 1fr)
-                               minmax(150px, 1.1fr)
-                               minmax(95px, .7fr);
-        gap: 6px;
+        grid-template-columns: minmax(90px, 1fr)
+                               minmax(100px, 1.2fr);
     }}
-}}
 
-@media (max-width: 760px) {{
-    header {{ padding-right: 125px; }}
-    .column-headings,
-    .character-row {{
-        grid-template-columns: minmax(110px, 1fr)
-                               minmax(120px, 1.1fr);
-    }}
     .column-headings span:last-child,
-    .character-row .artist {{ display: none; }}
-}}
-
-@media (max-width: 520px) {{
-    main {{ padding: 12px 10px; }}
-    .column-headings,
-    .character-row {{
-        grid-template-columns: minmax(0, 1fr);
-        gap: 3px;
+    .character-row .artist {{
+        display: none;
     }}
-    .column-headings span:nth-child(2),
-    .character-row .checkpoint {{ display: none; }}
-    .character-row {{ padding: 10px; }}
-    .hover-preview {{ width: min(210px, 58vw); max-height: 42vh; }}
-}}
 
-/* The library reflows from its live WebView content width while the window is resized. */
-main {{ container-type: inline-size; container-name: library-main; }}
-.online-search-controls {{
-    grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(110px, .8fr)) auto;
-}}
-.civitai-result {{
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(130px, .55fr);
-    gap: clamp(8px, 1.2cqi, 16px);
-}}
-.civitai-result-previews img {{ height: clamp(110px, 15cqi, 190px); }}
-.column-headings, .character-row {{
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, .75fr);
-    gap: clamp(4px, .7cqi, 8px);
-}}
-@container library-main (max-width: 1050px) {{
-    main {{ padding-left: 2.5%; padding-right: 2.5%; }}
-    .online-search-controls {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
-    .civitai-result {{ grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }}
-    .civitai-result-actions {{ grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; }}
-    .civitai-result-downloads {{ width: 100%; text-align: left; }}
-    .column-headings, .character-row {{
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr);
+    .hover-preview {{
+        left: auto;
+        right: 5px;
     }}
-}}
-@container library-main (max-width: 760px) {{
-    .civitai-result {{ grid-template-columns: minmax(0, 1fr); }}
-    .civitai-result-actions {{ grid-column: 1; }}
-    .column-headings, .character-row {{ grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }}
-    .column-headings span:last-child, .character-row .artist {{ display: none; }}
-    .add-form, .manage-form {{ grid-template-columns: minmax(0, 1fr); }}
-}}
-@container library-main (max-width: 520px) {{
-    main {{ padding: 12px 10px; }}
-    .online-search-controls {{ grid-template-columns: minmax(0, 1fr); }}
-    .civitai-result {{ gap: 10px; }}
-    .civitai-result-previews img {{ height: 120px; }}
-    .civitai-result-actions {{ grid-column: 1; }}
-    .civitai-result-downloads {{ width: auto; margin: 0 auto 0 0; text-align: left; }}
-    .civitai-result-action {{ flex: 1 1 120px; }}
-    .column-headings, .character-row {{ grid-template-columns: minmax(0, 1fr); gap: 3px; }}
-    .column-headings span:nth-child(2), .character-row .checkpoint {{ display: none; }}
-    .character-row {{ padding: 10px; }}
-    .hover-preview {{ width: min(210px, 58vw); max-height: 42vh; }}
 }}
 </style>
 </head>
@@ -1404,12 +1738,27 @@ main {{ container-type: inline-size; container-name: library-main; }}
 <body>
 
 <header>
-    <h1>My Franchise LoRA Library</h1>
-    <p>Personal Offline Collection</p>
-    <a class="manage-link" href="manage.html" title="Manage characters and archives">
-        <span class="trash-icon">&#128465;</span>
-        <span>Manage Library</span>
-    </a>
+    <div class="header-brand">
+        <img class="app-logo" src="/app-assets/app_logo.png" alt="Anime LoRA Library">
+        <div class="header-copy">
+            <h1>My Franchise LoRA Library</h1>
+            <p>Personal Offline Collection</p>
+        </div>
+    </div>
+    <nav class="header-actions" aria-label="Main navigation">
+        <a class="manage-link" href="/downloads" title="Monitor and control active downloads">
+            <span class="trash-icon">&#11015;</span>
+            <span>Downloads</span>
+        </a>
+        <a class="manage-link" href="/bulk-import" title="Import multiple Civitai LoRA bookmarks">
+            <span class="trash-icon">&#128218;</span>
+            <span>Bulk Import</span>
+        </a>
+        <a class="manage-link" href="manage.html?view=settings" title="Configure your Civitai API key">
+            <span class="trash-icon">&#9881;</span>
+            <span>Settings</span>
+        </a>
+    </nav>
 </header>
 
 <main>
@@ -1443,6 +1792,11 @@ main {{ container-type: inline-size; container-name: library-main; }}
         </form>
         <div id="add-status"></div>
         <progress id="download-progress" max="100" value="0" hidden style="width:100%;margin-top:10px"></progress>
+        <div id="download-controls" hidden style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+            <button type="button" id="download-pause" class="restore-button">Pause</button>
+            <button type="button" id="download-resume" class="move-button" hidden>Resume</button>
+            <button type="button" id="download-cancel" class="remove-button">Cancel</button>
+        </div>
     </section>
 
     <section class="online-search-panel">
@@ -1583,6 +1937,35 @@ document.addEventListener("click", event => {{
     }}
 }});
 
+let activeDownloadJobId = null;
+
+async function sendDownloadControl(action) {{
+    if (!activeDownloadJobId) return;
+    const response = await fetch("/download-control", {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{ job_id: activeDownloadJobId, action }})
+    }});
+    const payload = await response.json();
+    if (!response.ok || !payload.success) {{
+        throw new Error(payload.error || "Could not update the download.");
+    }}
+}}
+
+document.getElementById("download-pause").addEventListener("click", async () => {{
+    try {{ await sendDownloadControl("pause"); }}
+    catch (error) {{ document.getElementById("add-status").textContent = error.message; }}
+}});
+document.getElementById("download-resume").addEventListener("click", async () => {{
+    try {{ await sendDownloadControl("resume"); }}
+    catch (error) {{ document.getElementById("add-status").textContent = error.message; }}
+}});
+document.getElementById("download-cancel").addEventListener("click", async () => {{
+    if (!confirm("Cancel this download? Any safely saved partial file will be kept for a later retry.")) return;
+    try {{ await sendDownloadControl("cancel"); }}
+    catch (error) {{ document.getElementById("add-status").textContent = error.message; }}
+}});
+
 async function waitForDownload(jobId, status) {{
     while (true) {{
         await new Promise(resolve => setTimeout(resolve, 800));
@@ -1593,6 +1976,12 @@ async function waitForDownload(jobId, status) {{
         }}
 
         const job = payload.job || {{}};
+        const controls = document.getElementById("download-controls");
+        const terminal = ["completed", "completed_with_errors", "failed", "cancelled"].includes(job.status);
+        controls.hidden = terminal;
+        document.getElementById("download-pause").hidden = !["queued", "running"].includes(job.status);
+        document.getElementById("download-resume").hidden = job.status !== "paused";
+        document.getElementById("download-cancel").hidden = !job.can_cancel || job.status === "cancelling";
         const lines = [job.message || "Working..."];
         if (job.model_name) lines.push("Model: " + job.model_name);
         if (job.version_total) {{
@@ -1617,7 +2006,8 @@ async function waitForDownload(jobId, status) {{
         }}
         status.textContent = lines.join("\\n");
 
-        if (job.status === "completed") return job.result;
+        if (job.status === "completed" || job.status === "completed_with_errors") return job.result;
+        if (job.status === "cancelled") throw new Error("Download cancelled. Partial files were kept when safe.");
         if (job.status === "failed") throw new Error(job.error || "The download failed.");
     }}
 }}
@@ -1664,11 +2054,14 @@ document.getElementById("add-character-form").addEventListener("submit", async f
             throw new Error(started.error || "Could not start the download.");
         }}
 
+        activeDownloadJobId = started.job_id;
         button.textContent = "Downloading...";
         status.textContent = "Download job started. You can monitor its progress here.";
         const result = await waitForDownload(started.job_id, status);
 
         progress.hidden = true;
+        document.getElementById("download-controls").hidden = true;
+        activeDownloadJobId = null;
         status.textContent =
             (result.errors ? "COMPLETED WITH ERRORS: " : "SUCCESS! ") + result.model + "\\n" +
             "Franchise: " + (result.franchise || result.anime) + "\\n" +
@@ -1683,6 +2076,8 @@ document.getElementById("add-character-form").addEventListener("submit", async f
 
     }} catch (error) {{
         status.textContent = "ERROR: " + error.message;
+        document.getElementById("download-controls").hidden = true;
+        activeDownloadJobId = null;
         button.disabled = false;
         button.textContent = "Add Character & Download";
         progress.hidden = true;
@@ -1894,176 +2289,39 @@ civitaiResetSortButton.addEventListener("click",()=>{{
     if(civitaiSearchItems.length)renderCivitaiResults();
 }});
 
-const LIBRARY_VIEW_STATE_KEY = "anime-lora-library:view-state";
-const SORTABLE_COLUMNS = {{
-    character: ".character-name",
-    checkpoint: ".checkpoint",
-    author: ".artist"
-}};
-let activeSort = {{ key: null, direction: "ascending" }};
-let lastVisitedCharacter = null;
-let lastVisitedCategory = null;
-
-function saveLibraryViewState(selectedRow = null) {{
-    if (selectedRow) {{
-        lastVisitedCharacter = selectedRow.dataset.folder || null;
-        lastVisitedCategory = selectedRow.closest(".anime-section")?.dataset.category || null;
-    }}
-    const state = {{
-        search: document.getElementById("search").value,
-        openCategories: Array.from(document.querySelectorAll(".anime-section"))
-            .filter(section => section.open).map(section => section.dataset.category),
-        selectedCharacter: lastVisitedCharacter,
-        selectedCategory: lastVisitedCategory,
-        sortKey: activeSort.key,
-        sortDirection: activeSort.direction,
-        scrollY: window.scrollY
-    }};
-    try {{ sessionStorage.setItem(LIBRARY_VIEW_STATE_KEY, JSON.stringify(state)); }}
-    catch (error) {{ /* Keep the library usable if storage is unavailable. */ }}
-}}
-
-function restoreLibraryViewState() {{
-    let state;
-    try {{ state = JSON.parse(sessionStorage.getItem(LIBRARY_VIEW_STATE_KEY) || "null"); }}
-    catch (error) {{ state = null; }}
-    if (!state) return;
-
-    document.getElementById("search").value =
-        typeof state.search === "string" ? state.search : "";
-    lastVisitedCharacter = state.selectedCharacter || null;
-    lastVisitedCategory = state.selectedCategory || null;
-    if (Object.prototype.hasOwnProperty.call(SORTABLE_COLUMNS, state.sortKey) &&
-        (state.sortDirection === "ascending" || state.sortDirection === "descending")) {{
-        activeSort = {{ key: state.sortKey, direction: state.sortDirection }};
-    }}
-    filterLibrary();
-    applyLibrarySort();
-
-    const openCategories = new Set(Array.isArray(state.openCategories) ? state.openCategories : []);
-    document.querySelectorAll(".anime-section").forEach(section => {{
-        section.open = openCategories.has(section.dataset.category) ||
-            section.dataset.category === lastVisitedCategory;
-        section.classList.toggle("has-last-visited", section.dataset.category === lastVisitedCategory);
-    }});
-    document.querySelectorAll(".character-row").forEach(row => {{
-        row.classList.toggle("is-last-visited", row.dataset.folder === lastVisitedCharacter);
-    }});
-
-    requestAnimationFrame(() => {{
-        window.scrollTo(0, Math.max(0, Number(state.scrollY) || 0));
-        saveLibraryViewState();
-    }});
-}}
-
-function attachCharacterHoverPreviews() {{
-    document.querySelectorAll(".character-row").forEach(row => {{
-        const preview = row.querySelector(".hover-preview");
-        if (!preview) return;
-
-        const movePreview = event => {{
-            const margin = 14;
-            const rect = preview.getBoundingClientRect();
-            const width = rect.width || 230;
-            const height = rect.height || 220;
-            let left = event.clientX + margin;
-            let top = event.clientY + margin;
-            if (left + width > window.innerWidth - 8) left = event.clientX - width - margin;
-            if (top + height > window.innerHeight - 8) top = event.clientY - height - margin;
-            preview.style.left = Math.max(8, left) + "px";
-            preview.style.top = Math.max(8, top) + "px";
-        }};
-
-        row.addEventListener("pointerenter", event => {{
-            if (event.pointerType === "touch") return;
-            preview.style.display = "block";
-            movePreview(event);
-        }});
-        row.addEventListener("pointermove", event => {{
-            if (event.pointerType !== "touch" && preview.style.display === "block") movePreview(event);
-        }});
-        row.addEventListener("pointerleave", () => {{ preview.style.display = "none"; }});
-    }});
-}}
-
-document.querySelectorAll(".character-row").forEach(row => {{
-    row.addEventListener("click", event => {{
-        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        saveLibraryViewState(row);
-    }});
-}});
-document.querySelectorAll(".anime-section").forEach(section => {{
-    section.addEventListener("toggle", () => saveLibraryViewState());
-}});
-
-function applyLibrarySort() {{
-    document.querySelectorAll(".column-sort").forEach(button => {{
-        const active = button.dataset.sortKey === activeSort.key;
-        button.setAttribute("aria-sort", active ? activeSort.direction : "none");
-        const indicator = button.querySelector(".sort-indicator");
-        if (indicator) indicator.textContent = !active ? "↕" :
-            activeSort.direction === "ascending" ? "↑" : "↓";
-    }});
-
-    if (!activeSort.key) return;
-    const selector = SORTABLE_COLUMNS[activeSort.key];
-    const direction = activeSort.direction === "ascending" ? 1 : -1;
-    document.querySelectorAll(".anime-section .character-list").forEach(list => {{
-        const rows = Array.from(list.querySelectorAll(".character-row"));
-        rows.sort((a, b) => {{
-            const aValue = a.querySelector(selector)?.dataset.sortValue || "";
-            const bValue = b.querySelector(selector)?.dataset.sortValue || "";
-            return aValue.localeCompare(bValue, undefined, {{
-                numeric: true, sensitivity: "base"
-            }}) * direction;
-        }});
-        rows.forEach(row => list.appendChild(row));
-    }});
-}}
-
-document.querySelectorAll(".column-sort").forEach(button => {{
-    button.addEventListener("click", () => {{
-        const key = button.dataset.sortKey;
-        if (activeSort.key === key) {{
-            activeSort.direction = activeSort.direction === "ascending" ? "descending" : "ascending";
-        }} else {{
-            activeSort = {{ key, direction: "ascending" }};
-        }}
-        applyLibrarySort();
-        saveLibraryViewState();
-    }});
-}});
-
 function filterLibrary() {{
-    const query = document.getElementById("search").value.toLowerCase().trim();
+    const query = document.getElementById("search")
+        .value.toLowerCase().trim();
+
     let visibleSections = 0;
+
     document.querySelectorAll(".anime-section").forEach(section => {{
         let visibleRows = 0;
+
         section.querySelectorAll(".character-row").forEach(row => {{
             const matches = row.dataset.search.includes(query);
             row.style.display = matches ? "grid" : "none";
+
             if (matches) visibleRows++;
         }});
+
         section.style.display = visibleRows ? "" : "none";
         section.open = query.length > 0 && visibleRows > 0;
+
         if (visibleRows) visibleSections++;
     }});
+
     document.getElementById("empty-message").style.display =
         visibleSections === 0 ? "block" : "none";
-    saveLibraryViewState();
 }}
-
-attachCharacterHoverPreviews();
-applyLibrarySort();
-restoreLibraryViewState();
-window.addEventListener("pageshow", event => {{
-    if (event.persisted) restoreLibraryViewState();
-}});
 </script>
 
 </body>
 </html>
 """
+
+    page = inject_edit_context_menu(page)
+    manage_page = inject_edit_context_menu(manage_page)
 
     output = ROOT / "index.html"
     output.write_text(page, encoding="utf-8")
