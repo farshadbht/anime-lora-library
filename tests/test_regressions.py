@@ -106,7 +106,7 @@ class UserDataMigrationTests(unittest.TestCase):
             with patch.dict("os.environ", {"LOCALAPPDATA": str(local_app_data)}, clear=False):
                 data_root = prepare_user_data(old_install)
 
-            self.assertEqual(data_root, local_app_data / "Anime LoRA Library")
+            self.assertEqual(data_root, (local_app_data / "Anime LoRA Library").resolve())
             self.assertTrue((data_root / "downloads" / "Existing LoRA" / "Metadata.json").is_file())
             migrated_index = json.loads(
                 (data_root / "config" / "library.json").read_text(encoding="utf-8")
