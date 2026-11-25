@@ -12,6 +12,9 @@ from src.api import CivitaiAPI
 from src.library_server import _civitai_preview_url, _civitai_preview_urls
 from src import library_server as library_server_module
 from src.user_data import prepare_user_data
+from src.edit_context_menu import inject_edit_context_menu
+from src.bulk_import import render_bulk_import_page
+from src.download_center import render_download_center_page
 from src.franchise_catalog import add_franchise, find_franchise, load_catalog
 from src.downloader import (
     _model_file_destination,
@@ -33,6 +36,17 @@ from src.page_extractor import (
     _extract_version_selector,
 )
 from src import generate_library as library_generator
+
+
+class EditableFieldContextMenuTests(unittest.TestCase):
+    def test_context_menu_is_added_to_import_and_download_pages(self):
+        self.assertIn("anime-lora-edit-context", render_bulk_import_page())
+        self.assertIn("anime-lora-edit-context", render_download_center_page())
+
+    def test_context_menu_injects_cut_copy_paste_and_select_all(self):
+        page = inject_edit_context_menu("<html><body><input></body></html>")
+        for action in ("Cut", "Copy", "Paste", "Select all"):
+            self.assertIn(action, page)
 
 
 class LibraryRecoveryTests(unittest.TestCase):
@@ -940,6 +954,8 @@ class ManageLibraryWorkspaceTests(unittest.TestCase):
             self.assertIn('id="view-archives"', page)
             self.assertIn("Fixture Character", page)
             self.assertIn("Fixture Franchise", page)
+            self.assertIn("Open Safetensors Folder", page)
+            self.assertIn("anime-lora-edit-context", page)
             self.assertIn("/downloads/Fixture%20Character/Versions/v1/preview.webp", page)
             self.assertNotIn("__FRANCHISE_DATA__", page)
             self.assertNotIn("__CHARACTER_COUNT__", page)
