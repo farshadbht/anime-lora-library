@@ -2,11 +2,28 @@ import hashlib
 import json
 import re
 import time
+import sys
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 
 import requests
 from tqdm import tqdm
+
+
+def _configure_console_encoding():
+    """Prevent non-ASCII model names from crashing console progress output on Windows."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                # Keep the original console encoding, but safely escape characters
+                # it cannot represent. This affects logging only, never filenames.
+                reconfigure(errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
+
+
+_configure_console_encoding()
 
 
 CHUNK_SIZE = 1024 * 1024
