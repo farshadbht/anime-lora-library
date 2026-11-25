@@ -1,0 +1,82 @@
+$ErrorActionPreference = "Stop"
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$Python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+$Requirements = Join-Path $RepoRoot "requirements-build.txt"
+$EntryPoint = Join-Path $RepoRoot "src\desktop_app.py"
+$InstallerScript = Join-Path $RepoRoot "installer\AnimeLoRALibrary.iss"
+$DataFolder = Join-Path $RepoRoot "data"
+$AssetFolder = Join-Path $RepoRoot "assets"
+$LogoFile = Join-Path $AssetFolder "app_logo.png"
+$IconPngFile = Join-Path $AssetFolder "app_icon.png"
+$IconFile = Join-Path $AssetFolder "app_icon.ico"
+$IconPreparationScript = Join-Path $PSScriptRoot "prepare_brand_icon.ps1"
+
+if (!(Test-Path -LiteralPath $Python)) {
+    throw "Project virtual environment not found. Create .venv and install requirements-build.txt first."
+}
+if (!(Test-Path -LiteralPath $DataFolder)) {
+    throw "The application data folder is missing: $DataFolder"
+}
+foreach ($RequiredAsset in @($LogoFile, $IconPngFile, $IconPreparationScript)) {
+    if (!(Test-Path -LiteralPath $RequiredAsset)) {
+        throw "A required branding asset is missing: $RequiredAsset"
+    }
+}
+
+Write-Host "Preparing the Windows application icon..."
+& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $IconPreparationScript -InputPath $IconPngFile -OutputPath $IconFile
+if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $IconFile)) {
+    throw "Windows application icon preparation failed."
+}
+
+Write-Host "Installing the runtime and packaging dependencies..."
+& $Python -m pip install -r $Requirements
+if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
+
+Write-Host "Building the Windows desktop application..."
+$PyInstallerArgs = @(
+    "-m", "PyInstaller",
+    "--noconfirm", "--clean", "--onedir", "--windowed",
+    "--name", "AnimeLoRALibrary",
+    "--icon", $IconFile,
+    "--distpath", (Join-Path $RepoRoot "dist"),
+    "--workpath", (Join-Path $RepoRoot "build"),
+    "--specpath", (Join-Path $RepoRoot "build"),
+    "--collect-all", "webview",
+    "--add-data", "$DataFolder;data",
+    "--add-data", "$AssetFolder;assets",
+    $EntryPoint
+)
+& $Python @PyInstallerArgs
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
+
+$Compiler = $null
+$Command = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+if ($Command) { $Compiler = $Command.Source }
+if (!$Compiler) {
+    $ProgramFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
+    $Candidates = @(
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
+        (Join-Path $ProgramFilesX86 "Inno Setup 6\ISCC.exe")
+    )
+    foreach ($Candidate in $Candidates) {
+        if ($Candidate -and (Test-Path -LiteralPath $Candidate)) {
+            $Compiler = $Candidate
+            break
+        }
+    }
+}
+if (!$Compiler) {
+    throw "Inno Setup 6 was not found. Install it, then run this script again."
+}
+
+Write-Host "Creating the Windows installer..."
+& $Compiler $InstallerScript
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
+
+$Output = Join-Path $RepoRoot "installer_output\AnimeLoRALibrarySetup.exe"
+if (!(Test-Path -LiteralPath $Output)) {
+    throw "Installer compilation completed but the expected output was not found: $Output"
+}
+Write-Host "Build complete: $Output"
