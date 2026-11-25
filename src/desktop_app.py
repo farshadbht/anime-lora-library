@@ -24,6 +24,8 @@ HOST = "127.0.0.1"
 PORT = 8765
 LIBRARY_URL = f"http://{HOST}:{PORT}/downloads/index.html"
 
+OWNED_SERVER = None
+
 
 SPLASH_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -92,7 +94,7 @@ def server_already_running():
 
 def initialize_application(window):
     """Prepare local data and the HTTP server while the splash screen is visible."""
-    server = None
+    global OWNED_SERVER
     try:
         os.chdir(PROJECT_ROOT)
         library_server.initialize_data()
@@ -104,7 +106,7 @@ def initialize_application(window):
             print("Starting library server...")
             from http.server import ThreadingHTTPServer
 
-            server = ThreadingHTTPServer(
+            OWNED_SERVER = ThreadingHTTPServer(
                 (HOST, PORT),
                 library_server.LibraryHandler
             )
@@ -132,10 +134,20 @@ p {{ color:#bbb; line-height:1.6; overflow-wrap:anywhere; }}
 <p>{error_message}</p>
 <p>Close the application and try again. Your existing library files have not
 been intentionally removed or replaced by this startup screen.</p></main></body></html>""")
-        if server is not None:
-            server.shutdown()
-            server.server_close()
+        if OWNED_SERVER is not None:
+            OWNED_SERVER.shutdown()
+            OWNED_SERVER.server_close()
+            OWNED_SERVER = None
         raise
+
+
+def shutdown_owned_server():
+    """Stop only the HTTP server instance owned by this desktop process."""
+    global OWNED_SERVER
+    if OWNED_SERVER is not None:
+        OWNED_SERVER.shutdown()
+        OWNED_SERVER.server_close()
+        OWNED_SERVER = None
 
 
 def main():
@@ -150,6 +162,7 @@ def main():
         text_select=True,
         confirm_close=True
     )
+    window.events.closed += shutdown_owned_server
     webview.start(initialize_application, args=(window,))
 
 
