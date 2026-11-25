@@ -1,6 +1,8 @@
+from edit_context_menu import inject_edit_context_menu
+
 def render_bulk_import_page():
     """Render the Chrome bookmarks importer. Browser-side parsing keeps Unicode intact."""
-    return r'''<!doctype html>
+    page = r'''<!doctype html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -245,4 +247,5 @@ $('queue').onclick=async()=>{
  }
  $('queue').disabled=false;$('status').textContent=queued+' of '+selectedCount+' download(s) queued. Live progress is shown below.';if(queued){updateBatchSummary();refreshJobs();}
 };
-</script></body></html>'''
+</script></body></html>    return inject_edit_context_menu(page)
+
