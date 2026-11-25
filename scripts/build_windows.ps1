@@ -7,6 +7,8 @@ $EntryPoint = Join-Path $RepoRoot "src\desktop_app.py"
 $InstallerScript = Join-Path $RepoRoot "installer\AnimeLoRALibrary.iss"
 $DataFolder = Join-Path $RepoRoot "data"
 $AssetFolder = Join-Path $RepoRoot "assets"
+$SourceFolder = Join-Path $RepoRoot "src"
+$DistFolder = Join-Path $RepoRoot "dist\AnimeLoRALibrary"
 $LogoFile = Join-Path $AssetFolder "app_logo.png"
 $IconPngFile = Join-Path $AssetFolder "app_icon.png"
 $IconFile = Join-Path $AssetFolder "app_icon.ico"
@@ -50,14 +52,22 @@ $PyInstallerArgs = @(
     "--collect-all", "webview",
     # library_server imports this module at runtime; explicitly collect it so
     # the frozen onedir build cannot omit it from the application archive.
-    "--hidden-import", "generate_library",
-    "--paths", (Join-Path $RepoRoot "src"),
+    "--hidden-import=generate_library",
+    "--paths", $SourceFolder,
+    # Keep source modules beside the frozen app as a runtime import fallback.
+    # desktop_app.py adds <install folder>\src to sys.path when frozen.
+    "--add-data", "$SourceFolder;src",
     "--add-data", "$DataFolder;data",
     "--add-data", "$AssetFolder;assets",
     $EntryPoint
 )
 & $Python @PyInstallerArgs
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
+
+$PackagedGenerateLibrary = Join-Path $DistFolder "src\generate_library.py"
+if (!(Test-Path -LiteralPath $PackagedGenerateLibrary)) {
+    throw "The frozen application is missing its runtime source fallback: $PackagedGenerateLibrary"
+}
 
 $Compiler = $null
 $Command = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
