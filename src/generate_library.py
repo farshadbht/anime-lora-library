@@ -1911,6 +1911,9 @@ function filterLibrary() {{
 
 attachCharacterHoverPreviews();
 restoreLibraryViewState();
+window.addEventListener("pageshow", event => {{
+    if (event.persisted) restoreLibraryViewState();
+}});
 </script>
 
 </body>
