@@ -150,7 +150,13 @@ def refresh_offline_pages():
             if entry.get("storage_type") == "external":
                 if entry_id and folder.is_dir():
                     page_path = PAGE_CACHE_PATH / entry_id / "index.html"
-                    if not page_path.is_file():
+                    page_html = ""
+                    if page_path.is_file():
+                        try:
+                            page_html = page_path.read_text(encoding="utf-8")
+                        except (OSError, UnicodeError):
+                            page_html = ""
+                    if "Open Safetensors Folder" not in page_html or "openCheckpointFolder" not in page_html:
                         generate_external_model_page(entry, page_path)
                         refreshed += 1
                 continue
@@ -169,6 +175,7 @@ def refresh_offline_pages():
                     if (
                         f"const MODEL_ENTRY_ID = {expected_id};" in cached_html
                         and ('href="/downloads/index.html"' in cached_html or 'href="../index.html"' in cached_html)
+                        and "open-checkpoint-button" in cached_html
                     ):
                         continue
                 generate_offline_site(
@@ -200,6 +207,7 @@ def refresh_offline_pages():
                 if (
                     f"const MODEL_ENTRY_ID = {expected_id};" in page_html
                     and ('href="/downloads/index.html"' in page_html or 'href="../index.html"' in page_html)
+                    and "open-checkpoint-button" in page_html
                 ):
                     continue
 
