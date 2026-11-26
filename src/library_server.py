@@ -99,6 +99,7 @@ def initialize_data():
         current_settings = {
             "api_key": "",
             "download_directory": "downloads",
+            "comfyui_lora_directory": "",
             "browser": {"headless": False},
             "download": {
                 "images": True,
@@ -203,7 +204,9 @@ def refresh_offline_pages():
                     if ("Open Safetensors Folder" not in page_html or "openCheckpointFolder" not in page_html
                         or "copy-checkpoint-button" not in page_html
                         or "copyCheckpointToFolder" not in page_html
-                        or 'fetch("/select-destination-folder"' not in page_html):
+                        or 'fetch("/select-destination-folder"' not in page_html
+                        or 'fetch("/app-settings")' not in page_html
+                        or "settings.comfyui_lora_directory" not in page_html):
                         generate_external_model_page(entry, page_path)
                         refreshed += 1
                 continue
@@ -225,6 +228,8 @@ def refresh_offline_pages():
                         and "open-checkpoint-button" in cached_html
                         and "copy-checkpoint-button" in cached_html
                         and 'fetch("/select-destination-folder"' in cached_html
+                        and 'fetch("/app-settings")' in cached_html
+                        and "settings.comfyui_lora_directory" in cached_html
                     ):
                         continue
                 generate_offline_site(
