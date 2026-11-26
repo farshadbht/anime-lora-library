@@ -36,6 +36,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 [Run]
 Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{tmp}\MigrateData.ps1"" ""{app}"" ""{code:GetSourceRoot}"""; Flags: runhidden waituntilterminated; StatusMsg: "Migrating your existing library and settings..."
 
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch Anime LoRA Library"; Flags: postinstall nowait skipifsilent
+
 [Code]
 var
   PreviousInstallPage: TWizardPage;
