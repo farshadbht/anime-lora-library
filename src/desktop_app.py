@@ -178,6 +178,25 @@ def get_initial_window_size():
     return width, height, (min(720, width), min(480, height))
 
 
+
+class DesktopApi:
+    """Expose native desktop actions to the local library pages."""
+
+    def __init__(self):
+        self.window = None
+
+    def select_destination_folder(self):
+        """Open the operating system folder picker and return its selected path."""
+        if self.window is None:
+            raise RuntimeError("The desktop window is not ready.")
+        selected = self.window.create_file_dialog(webview.FOLDER_DIALOG)
+        if not selected:
+            return None
+        if isinstance(selected, (list, tuple)):
+            return str(selected[0]) if selected else None
+        return str(selected)
+
+
 def main():
     print("Launching Anime LoRA Library...")
     width, height, min_size = get_initial_window_size()
@@ -189,7 +208,8 @@ def main():
         min_size=min_size,
         background_color="#17171d",
         text_select=True,
-        confirm_close=True
+        confirm_close=True,
+        js_api=api
     )
     window.events.closed += shutdown_owned_server
     webview.start(initialize_application, args=(window,))
