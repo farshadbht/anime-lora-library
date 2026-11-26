@@ -686,25 +686,16 @@ async function openCheckpointFolder(button) {{
 }}
 
 async function selectCopyDestinationFolder() {{
-    if (window.pywebview && window.pywebview.api
-        && typeof window.pywebview.api.select_destination_folder === "function") {{
-        return await window.pywebview.api.select_destination_folder();
+    const response = await fetch("/select-destination-folder", {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{}})
+    }});
+    const result = await response.json();
+    if (!response.ok || !result.success) {{
+        throw new Error(result.error || "Could not open the Windows folder picker.");
     }}
-    if (window.pywebview) {{
-        await new Promise((resolve, reject) => {{
-            const timeout = setTimeout(() => reject(new Error(
-                "The desktop folder picker did not initialize. Please close and reopen the app."
-            )), 8000);
-            window.addEventListener("pywebviewready", () => {{
-                clearTimeout(timeout);
-                if (window.pywebview && window.pywebview.api
-                    && typeof window.pywebview.api.select_destination_folder === "function") resolve();
-                else reject(new Error("The native folder picker is unavailable in this app session."));
-            }}, {{ once: true }});
-        }});
-        return await window.pywebview.api.select_destination_folder();
-    }}
-    return window.prompt("Choose a destination folder path:");
+    return result.cancelled ? null : result.destination;
 }}
 
 async function copyCheckpointToFolder(button) {{
