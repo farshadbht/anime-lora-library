@@ -334,6 +334,17 @@ header {{
 }}
 .open-checkpoint-button:hover {{ background: #68449a; }}
 
+.copy-checkpoint-button {{
+    padding: 9px 15px;
+    background: #347e75;
+    color: white;
+    border: 0;
+    border-radius: 7px;
+    font-size: 13px;
+    cursor: pointer;
+}}
+.copy-checkpoint-button:hover {{ background: #41988d; }}
+
 h1 {{
     margin: 0 0 15px;
     font-size: 28px;
@@ -554,6 +565,8 @@ footer {{
                 onclick="openModelFolder(this)">Open LoRA Folder</button>
         <button class="open-checkpoint-button" type="button"
                 onclick="openCheckpointFolder(this)">Open Safetensors Folder</button>
+        <button class="copy-checkpoint-button" type="button"
+                onclick="copyCheckpointToFolder(this)">Copy Safetensors to Folder</button>
     </div>
 
     <h1>{html.escape(model_name)}</h1>
@@ -666,6 +679,45 @@ async function openCheckpointFolder(button) {{
         button.textContent = "Folder Opened";
     }} catch (error) {{
         alert(error.message || "Could not open the safetensors folder.");
+        button.textContent = originalText;
+    }} finally {{
+        button.disabled = false;
+    }}
+}}
+
+async function copyCheckpointToFolder(button) {{
+    const destination = window.prompt(
+        "Enter the destination folder path (for example, your ComfyUI\\models\\loras folder):"
+    );
+    if (destination === null) return;
+    if (!destination.trim()) {{
+        alert("Enter a destination folder path.");
+        return;
+    }}
+
+    const originalText = button.textContent;
+    const selector = document.getElementById("versionSelector");
+    const versionId = selector ? selector.value : null;
+    button.disabled = true;
+    button.textContent = "Copying...";
+    try {{
+        const response = await fetch("/copy-checkpoint", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{
+                entry_id: MODEL_ENTRY_ID,
+                destination: destination.trim(),
+                version_id: versionId
+            }})
+        }});
+        const result = await response.json();
+        if (!response.ok || !result.success) {{
+            throw new Error(result.error || "Could not copy the SafeTensors file.");
+        }}
+        alert(result.message + "\\nDestination: " + result.destination);
+        button.textContent = "Copied!";
+    }} catch (error) {{
+        alert(error.message || "Could not copy the SafeTensors file.");
         button.textContent = originalText;
     }} finally {{
         button.disabled = false;
