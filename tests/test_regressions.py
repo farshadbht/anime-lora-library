@@ -1155,25 +1155,27 @@ class SafeTensorsCopyTests(unittest.TestCase):
             self.assertEqual(existing.read_bytes(), b"user existing model")
             self.assertTrue(first.is_file())
 
-    def test_desktop_copy_uses_native_folder_picker_bridge(self):
+    def test_desktop_copy_uses_native_folder_picker_http_route(self):
         desktop_source = (
             Path(__file__).resolve().parents[1] / "src" / "desktop_app.py"
         ).read_text(encoding="utf-8")
+        server_source = Path(library_server_module.__file__).read_text(encoding="utf-8")
         offline_source = Path(generate_offline_site.__code__.co_filename).read_text(encoding="utf-8")
         external_source = Path(library_server_module.__file__).with_name("external_model_page.py").read_text(encoding="utf-8")
         self.assertIn("class DesktopApi", desktop_source)
-        self.assertIn("create_file_dialog(webview.FOLDER_DIALOG)", desktop_source)
+        self.assertIn("create_file_dialog(webview.FileDialog.FOLDER)", desktop_source)
         self.assertIn("api = DesktopApi()", desktop_source)
-        self.assertIn("js_api=api", desktop_source)
         self.assertIn("api.window = window", desktop_source)
-        self.assertNotIn('webview.settings["ALLOWED_ORIGINS"]', desktop_source)
-        self.assertIn("window.load_url(LIBRARY_URL)", desktop_source)
-        self.assertIn("window.addEventListener(\"pywebviewready\"", offline_source)
-        self.assertIn("window.addEventListener(\"pywebviewready\"", external_source)
-        self.assertIn("selectCopyDestinationFolder()", offline_source)
-        self.assertIn("selectCopyDestinationFolder()", external_source)
-        self.assertNotIn('window.prompt(\n        "Enter the destination folder path', offline_source)
-        self.assertNotIn('window.prompt("Enter the destination folder path', external_source)
+        self.assertIn("set_folder_picker(api.select_destination_folder)", desktop_source)
+        self.assertNotIn("js_api=api", desktop_source)
+        self.assertIn('"/select-destination-folder"', server_source)
+        self.assertIn("def choose_destination_folder()", server_source)
+        self.assertIn('fetch("/select-destination-folder"', offline_source)
+        self.assertIn('fetch("/select-destination-folder"', external_source)
+        self.assertNotIn("window.pywebview", offline_source)
+        self.assertNotIn("window.pywebview", external_source)
+        self.assertNotIn("window.prompt(", offline_source)
+        self.assertNotIn("window.prompt(", external_source)
 
     def test_detail_pages_offer_copy_action_and_installer_allows_empty_migration_path(self):
         offline_source = Path(generate_offline_site.__code__.co_filename).read_text(encoding="utf-8")
