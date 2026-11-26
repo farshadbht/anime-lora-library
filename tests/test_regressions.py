@@ -1155,6 +1155,20 @@ class SafeTensorsCopyTests(unittest.TestCase):
             self.assertEqual(existing.read_bytes(), b"user existing model")
             self.assertTrue(first.is_file())
 
+    def test_desktop_copy_uses_native_folder_picker_bridge(self):
+        desktop_source = (
+            Path(__file__).resolve().parents[1] / "src" / "desktop_app.py"
+        ).read_text(encoding="utf-8")
+        offline_source = Path(generate_offline_site.__code__.co_filename).read_text(encoding="utf-8")
+        external_source = Path(library_server_module.__file__).with_name("external_model_page.py").read_text(encoding="utf-8")
+        self.assertIn("class DesktopApi", desktop_source)
+        self.assertIn("create_file_dialog(webview.FOLDER_DIALOG)", desktop_source)
+        self.assertIn("js_api=api", desktop_source)
+        self.assertIn("window.pywebview.api.select_destination_folder()", offline_source)
+        self.assertIn("window.pywebview.api.select_destination_folder()", external_source)
+        self.assertNotIn('window.prompt(\n        "Enter the destination folder path', offline_source)
+        self.assertNotIn('window.prompt("Enter the destination folder path', external_source)
+
     def test_detail_pages_offer_copy_action_and_installer_allows_empty_migration_path(self):
         offline_source = Path(generate_offline_site.__code__.co_filename).read_text(encoding="utf-8")
         external_source = Path(library_server_module.__file__).with_name("external_model_page.py").read_text(encoding="utf-8")
