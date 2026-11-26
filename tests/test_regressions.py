@@ -997,5 +997,34 @@ class ManageLibraryWorkspaceTests(unittest.TestCase):
         self.assertNotIn('civitaiResultsElement.appendChild(row);', source[preview_loading:])
 
 
+class LibraryInteractionEnhancementTests(unittest.TestCase):
+    def test_main_library_supports_return_state_sorting_resizing_and_hover_preview(self):
+        source = Path(library_generator.__file__).read_text(encoding="utf-8")
+        self.assertIn('data-franchise="{escape(anime["name"], quote=True)}"', source)
+        self.assertIn('data-character="{escape(character_key, quote=True)}"', source)
+        self.assertIn('data-checkpoint="{escape(checkpoint_text, quote=True)}"', source)
+        self.assertIn('data-author="{escape(artist, quote=True)}"', source)
+        self.assertIn('sessionStorage.setItem(libraryStateKey', source)
+        self.assertIn('sessionStorage.getItem(libraryStateKey', source)
+        self.assertIn('sortLibrary(column)', source)
+        self.assertIn('localeCompare(right, undefined, {{ numeric: true, sensitivity: "base" }})', source)
+        self.assertIn('column-resizer', source)
+        self.assertIn('localStorage.setItem(columnWidthKey', source)
+        self.assertIn('pointermove', source)
+        self.assertIn('position: fixed;', source)
+
+    def test_startup_splash_has_three_second_fill_and_window_uses_more_screen(self):
+        source = Path(Path(__file__).resolve().parents[1] / "src" / "desktop_app.py").read_text(encoding="utf-8")
+        self.assertIn('animation: loading 3s linear forwards', source)
+        self.assertIn('remaining_splash_time = 3.0', source)
+        self.assertIn('screen_width * 0.96', source)
+        self.assertIn('screen_height * 0.94', source)
+
+    def test_existing_registered_pages_refresh_when_safetensors_action_is_missing(self):
+        source = Path(library_server_module.__file__).read_text(encoding="utf-8")
+        self.assertIn('"open-checkpoint-button" in cached_html', source)
+        self.assertIn('"open-checkpoint-button" in page_html', source)
+        self.assertIn('"Open Safetensors Folder" not in page_html', source)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
