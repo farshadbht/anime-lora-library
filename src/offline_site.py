@@ -686,14 +686,22 @@ async function openCheckpointFolder(button) {{
 }}
 
 async function copyCheckpointToFolder(button) {{
-    const destination = window.prompt(
-        "Enter the destination folder path (for example, your ComfyUI\\models\\loras folder):"
-    );
-    if (destination === null) return;
-    if (!destination.trim()) {{
-        alert("Enter a destination folder path.");
+    let destination = null;
+    try {{
+        if (window.pywebview && window.pywebview.api
+            && typeof window.pywebview.api.select_destination_folder === "function") {{
+            destination = await window.pywebview.api.select_destination_folder();
+        }} else {{
+            destination = window.prompt(
+                "Choose a destination folder in the desktop app, or enter its path:"
+            );
+        }}
+    }} catch (error) {{
+        alert(error.message || "Could not open the folder picker.");
         return;
     }}
+    if (destination === null) return;
+    if (!String(destination).trim()) return;
 
     const originalText = button.textContent;
     const selector = document.getElementById("versionSelector");
@@ -706,7 +714,7 @@ async function copyCheckpointToFolder(button) {{
             headers: {{ "Content-Type": "application/json" }},
             body: JSON.stringify({{
                 entry_id: MODEL_ENTRY_ID,
-                destination: destination.trim(),
+                destination: String(destination).trim(),
                 version_id: versionId
             }})
         }});
