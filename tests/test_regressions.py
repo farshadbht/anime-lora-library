@@ -1115,7 +1115,7 @@ class SafeTensorsCopyTests(unittest.TestCase):
         self.assertIn("/copy-checkpoint", external_source)
         self.assertIn("CreateCustomPage", installer_source)
         self.assertIn("Leave this field empty for a fresh installation.", installer_source)
-        self.assertNotIn("TInputDirWizardPage", installer_source)
+        self.assertNotIn("CreateInputDirPage", installer_source)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
