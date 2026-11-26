@@ -751,6 +751,57 @@ class OfflinePageRefreshTests(unittest.TestCase):
             )
 
 
+class StableDetailPageIdentityTests(unittest.TestCase):
+    def test_legacy_entries_receive_stable_unique_ids(self):
+        library = {
+            "anime": [{
+                "name": "Fixture",
+                "characters": [
+                    {"name": "Legacy One", "folder": "Legacy One"},
+                    {"id": "existing-id", "name": "Existing", "folder": "Existing"},
+                    {"id": "existing-id", "name": "Duplicate ID", "folder": "Duplicate"}
+                ]
+            }]
+        }
+
+        changed = library_server_module.ensure_library_entry_ids(library)
+        first_id = library["anime"][0]["characters"][0]["id"]
+        existing_id = library["anime"][0]["characters"][1]["id"]
+        duplicate_repaired_id = library["anime"][0]["characters"][2]["id"]
+
+        self.assertTrue(changed)
+        self.assertTrue(first_id)
+        self.assertEqual(existing_id, "existing-id")
+        self.assertNotEqual(duplicate_repaired_id, existing_id)
+        self.assertFalse(library_server_module.ensure_library_entry_ids(library))
+        self.assertEqual(
+            len({
+                item["id"] for item in library["anime"][0]["characters"]
+            }),
+            3
+        )
+
+    def test_managed_entries_with_storage_paths_use_the_page_cache_route(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            downloads = Path(temporary) / "downloads"
+            model_folder = downloads / "Fixture Model"
+            model_folder.mkdir(parents=True)
+            entry = {
+                "id": "fixture-entry",
+                "name": "Fixture",
+                "folder": "Fixture Model",
+                "storage_type": "managed",
+                "storage_path": str(model_folder)
+            }
+
+            with patch.object(library_generator, "ROOT", downloads):
+                self.assertEqual(
+                    library_generator.character_page_url(entry),
+                    "/library-pages/fixture-entry/index.html"
+                )
+
+
+
 class OpenModelFolderTests(unittest.TestCase):
     def test_model_page_renders_open_folder_button_for_its_archive(self):
         with tempfile.TemporaryDirectory() as temporary:
