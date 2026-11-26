@@ -175,7 +175,8 @@ def refresh_offline_pages():
                             page_html = ""
                     if ("Open Safetensors Folder" not in page_html or "openCheckpointFolder" not in page_html
                         or "copy-checkpoint-button" not in page_html
-                        or "copyCheckpointToFolder" not in page_html):
+                        or "copyCheckpointToFolder" not in page_html
+                        or 'fetch("/select-destination-folder"' not in page_html):
                         generate_external_model_page(entry, page_path)
                         refreshed += 1
                 continue
@@ -196,6 +197,7 @@ def refresh_offline_pages():
                         and ('href="/downloads/index.html"' in cached_html or 'href="../index.html"' in cached_html)
                         and "open-checkpoint-button" in cached_html
                         and "copy-checkpoint-button" in cached_html
+                        and 'fetch("/select-destination-folder"' in cached_html
                     ):
                         continue
                 generate_offline_site(
@@ -239,6 +241,7 @@ def refresh_offline_pages():
                     and ('href="/downloads/index.html"' in page_html or 'href="../index.html"' in page_html)
                     and "open-checkpoint-button" in page_html
                     and "copy-checkpoint-button" in page_html
+                    and 'fetch("/select-destination-folder"' in page_html
                 ):
                     continue
 
@@ -268,7 +271,8 @@ def refresh_offline_pages():
         except (OSError, UnicodeError):
             continue
         if ("open-folder-button" in page_html and "open-checkpoint-button" in page_html
-                and "copy-checkpoint-button" in page_html):
+                and "copy-checkpoint-button" in page_html
+                and 'fetch("/select-destination-folder"' in page_html):
             continue
         try:
             generate_offline_site(folder)
