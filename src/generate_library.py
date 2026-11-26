@@ -211,14 +211,11 @@ def generate():
                     f'alt="" loading="lazy">'
                 )
 
-            if character.get("storage_type") == "external":
-                link = character_page_url(character)
-            elif character.get("storage_path") and not _entry_is_inside_download_root(character):
-                link = character_page_url(character)
-            elif Path(character.get("folder", "")).is_absolute():
-                link = character_page_url(character)
-            else:
-                link = local_url(Path(character["folder"]) / "index.html")
+            # Use one canonical detail-page route for every registered entry.
+            # Managed entries with a stable ID are served from the refreshed page
+            # cache; this avoids opening stale per-folder HTML that can contain
+            # missing entry IDs or outdated actions.
+            link = character_page_url(character)
 
             search_text = (
                 character["name"] + " " +
