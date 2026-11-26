@@ -1122,10 +1122,10 @@ class LibraryInteractionEnhancementTests(unittest.TestCase):
         self.assertIn('pointermove', source)
         self.assertIn('position: fixed;', source)
 
-    def test_startup_splash_has_three_second_fill_and_window_uses_more_screen(self):
+    def test_startup_splash_has_five_second_fill_and_window_uses_more_screen(self):
         source = Path(Path(__file__).resolve().parents[1] / "src" / "desktop_app.py").read_text(encoding="utf-8")
-        self.assertIn('animation: loading 3s linear forwards', source)
-        self.assertIn('remaining_splash_time = 3.0', source)
+        self.assertIn('animation: loading 5s linear forwards', source)
+        self.assertIn('remaining_splash_time = 5.0', source)
         self.assertIn('screen_width * 0.96', source)
         self.assertIn('screen_height * 0.94', source)
 
@@ -1134,6 +1134,45 @@ class LibraryInteractionEnhancementTests(unittest.TestCase):
         self.assertIn('"open-checkpoint-button" in cached_html', source)
         self.assertIn('"open-checkpoint-button" in page_html', source)
         self.assertIn('"Open Safetensors Folder" not in page_html', source)
+
+class ComfyUiDefaultDestinationTests(unittest.TestCase):
+    def test_default_comfyui_destination_is_saved_and_can_be_cleared(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings_path = root / "settings.json"
+            settings_path.write_text(json.dumps({}), encoding="utf-8")
+            destination = root / "ComfyUI" / "models" / "loras"
+            destination.mkdir(parents=True)
+            with patch.object(library_server_module, "SETTINGS_PATH", settings_path):
+                saved = library_server_module.update_comfyui_lora_directory(str(destination))
+                self.assertEqual(saved["comfyui_lora_directory"], str(destination.resolve()))
+                persisted = json.loads(settings_path.read_text(encoding="utf-8"))
+                self.assertEqual(persisted["comfyui_lora_directory"], str(destination.resolve()))
+                cleared = library_server_module.update_comfyui_lora_directory("")
+                self.assertEqual(cleared["comfyui_lora_directory"], "")
+                self.assertEqual(json.loads(settings_path.read_text(encoding="utf-8"))["comfyui_lora_directory"], "")
+
+    def test_default_comfyui_destination_rejects_missing_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings_path = Path(temporary) / "settings.json"
+            settings_path.write_text(json.dumps({}), encoding="utf-8")
+            with patch.object(library_server_module, "SETTINGS_PATH", settings_path):
+                with self.assertRaisesRegex(ValueError, "does not exist"):
+                    library_server_module.update_comfyui_lora_directory(str(Path(temporary) / "missing"))
+
+    def test_settings_and_detail_pages_use_saved_comfyui_destination(self):
+        server_source = Path(library_server_module.__file__).read_text(encoding="utf-8")
+        manage_source = Path(library_generator.__file__).read_text(encoding="utf-8")
+        offline_source = Path(generate_offline_site.__code__.co_filename).read_text(encoding="utf-8")
+        external_source = Path(library_server_module.__file__).with_name("external_model_page.py").read_text(encoding="utf-8")
+        self.assertIn('"comfyui_lora_directory": str(settings.get("comfyui_lora_directory") or "")', server_source)
+        self.assertIn('"/comfyui-settings"', server_source)
+        self.assertIn('id="comfyui-lora-directory"', manage_source)
+        self.assertIn('fetch("/comfyui-settings"', manage_source)
+        self.assertIn('fetch("/select-destination-folder"', manage_source)
+        self.assertIn('settings.comfyui_lora_directory', offline_source)
+        self.assertIn('settings.comfyui_lora_directory', external_source)
+
 
 class SafeTensorsCopyTests(unittest.TestCase):
     def _create_library_fixture(self, root):
