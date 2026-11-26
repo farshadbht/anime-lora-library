@@ -459,7 +459,9 @@ def recover_library_index():
             sections.append(recovered_section)
 
         model_name = str(metadata.get("name") or folder.name)
+        recovered_entry_id = str(uuid.uuid4())
         recovered_section.setdefault("characters", []).append({
+            "id": recovered_entry_id,
             "name": extract_character_name(model_name),
             "folder": relative_folder
         })
@@ -470,7 +472,7 @@ def recover_library_index():
 
         if not (folder / "index.html").is_file():
             try:
-                generate_offline_site(folder)
+                generate_offline_site(folder, entry_id=recovered_entry_id)
             except Exception as error:
                 safe_print(f"WARNING: Could not recreate offline page for {folder.name}: {error}")
 
