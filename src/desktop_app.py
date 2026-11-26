@@ -200,6 +200,9 @@ class DesktopApi:
 def main():
     print("Launching Anime LoRA Library...")
     width, height, min_size = get_initial_window_size()
+    # The library uses its own loopback HTTP server. Trust only that exact origin
+    # for the native JavaScript API exposed by pywebview.
+    webview.settings["ALLOWED_ORIGINS"] = [f"http://{HOST}:{PORT}"]
     api = DesktopApi()
     window = webview.create_window(
         title="Anime LoRA Library",
