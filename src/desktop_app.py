@@ -189,7 +189,7 @@ class DesktopApi:
         """Open the operating system folder picker and return its selected path."""
         if self.window is None:
             raise RuntimeError("The desktop window is not ready.")
-        selected = self.window.create_file_dialog(webview.FOLDER_DIALOG)
+        selected = self.window.create_file_dialog(webview.FileDialog.FOLDER)
         if not selected:
             return None
         if isinstance(selected, (list, tuple)):
@@ -212,9 +212,9 @@ def main():
         background_color="#17171d",
         text_select=True,
         confirm_close=True,
-        js_api=api
     )
     api.window = window
+    library_server.set_folder_picker(api.select_destination_folder)
     window.events.closed += shutdown_owned_server
     webview.start(initialize_application, args=(window,))
 
