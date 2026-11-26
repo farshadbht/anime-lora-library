@@ -1229,6 +1229,30 @@ class SafeTensorsCopyTests(unittest.TestCase):
             self.assertFalse((destination / second.name).exists())
             self.assertTrue(second.is_file())
 
+    def test_copy_safetensors_uses_saved_comfyui_destination_when_no_path_is_supplied(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads, library_path, first, _second = self._create_library_fixture(root)
+            destination = root / "ComfyUI" / "models" / "loras"
+            destination.mkdir(parents=True)
+            settings_path = root / "settings.json"
+            settings_path.write_text(json.dumps({
+                "comfyui_lora_directory": str(destination)
+            }), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "SETTINGS_PATH", settings_path),
+            ):
+                result = library_server_module.copy_safetensors_to_folder(
+                    "fixture-entry", "", version_id="101"
+                )
+
+            self.assertEqual(result["destination"], str(destination.resolve()))
+            self.assertEqual(result["copied"], [first.name])
+            self.assertTrue((destination / first.name).is_file())
+
     def test_copy_safetensors_never_overwrites_existing_destination_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
