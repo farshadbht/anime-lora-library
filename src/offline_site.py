@@ -701,9 +701,15 @@ async function selectCopyDestinationFolder() {{
 async function copyCheckpointToFolder(button) {{
     let destination = null;
     try {{
-        destination = await selectCopyDestinationFolder();
+        const settingsResponse = await fetch("/app-settings");
+        const settings = await settingsResponse.json();
+        if (!settingsResponse.ok || !settings.success) {{
+            throw new Error(settings.error || "Could not read the saved destination.");
+        }}
+        destination = String(settings.comfyui_lora_directory || "").trim();
+        if (!destination) destination = await selectCopyDestinationFolder();
     }} catch (error) {{
-        alert(error.message || "Could not open the folder picker.");
+        alert(error.message || "Could not load the saved destination or open the folder picker.");
         return;
     }}
     if (destination === null) return;
