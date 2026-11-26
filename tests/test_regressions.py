@@ -659,6 +659,58 @@ class PageExtractionTests(unittest.TestCase):
 
 
 class OfflinePageRefreshTests(unittest.TestCase):
+    def test_refreshes_registered_page_from_older_app_template(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / "downloads"
+            model_folder = downloads / "Fixture Model"
+            page_cache = root / "library_pages"
+            cached_page = page_cache / "fixture-id" / "index.html"
+            model_folder.mkdir(parents=True)
+            cached_page.parent.mkdir(parents=True)
+            (model_folder / "Metadata.json").write_text("{}", encoding="utf-8")
+            (model_folder / "ArchiveIndex.json").write_text("{}", encoding="utf-8")
+            # This is an application-generated page from an older release:
+            # it has the app's navigation but not the newer JS markers.
+            cached_page.write_text(
+                "<a>Back to Library</a><button>Open LoRA Folder</button>",
+                encoding="utf-8"
+            )
+            library_path = root / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{
+                    "name": "Fixture",
+                    "characters": [{
+                        "id": "fixture-id",
+                        "name": "Fixture Model",
+                        "folder": "Fixture Model",
+                        "storage_path": str(model_folder)
+                    }]
+                }]
+            }), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "PAGE_CACHE_PATH", page_cache),
+                patch.object(
+                    library_server_module,
+                    "generate_offline_site",
+                    side_effect=lambda *args, **kwargs: cached_page.write_text(
+                        '<button class="open-checkpoint-button">Open Safetensors Folder</button>'
+                        '<button class="copy-checkpoint-button">Copy Safetensors to Folder</button>',
+                        encoding="utf-8"
+                    )
+                ) as generate_page
+            ):
+                refreshed = library_server_module.refresh_offline_pages()
+
+            self.assertEqual(refreshed, 1)
+            generate_page.assert_called_once()
+            updated_page = cached_page.read_text(encoding="utf-8")
+            self.assertIn("open-checkpoint-button", updated_page)
+            self.assertIn("copy-checkpoint-button", updated_page)
+
     def test_refreshes_old_model_pages_and_skips_current_pages(self):
         with tempfile.TemporaryDirectory() as temporary:
             downloads = Path(temporary)
