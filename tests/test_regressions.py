@@ -673,7 +673,7 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 "<html>legacy page</html>", encoding="utf-8"
             )
             (current_page_folder / "index.html").write_text(
-                '<button class="open-folder-button">Open LoRA Folder</button><button class="open-checkpoint-button">Open Safetensors Folder</button>',
+                '<button class="open-folder-button">Open LoRA Folder</button><button class="open-checkpoint-button">Open Safetensors Folder</button><button class="copy-checkpoint-button">Copy Safetensors to Folder</button>',
                 encoding="utf-8"
             )
 
@@ -685,7 +685,7 @@ class OfflinePageRefreshTests(unittest.TestCase):
                     library_server_module,
                     "generate_offline_site",
                     side_effect=lambda folder: (folder / "index.html").write_text(
-                        '<button class="open-folder-button">Open LoRA Folder</button><button class="open-checkpoint-button">Open Safetensors Folder</button>',
+                        '<button class="open-folder-button">Open LoRA Folder</button><button class="open-checkpoint-button">Open Safetensors Folder</button><button class="copy-checkpoint-button">Copy Safetensors to Folder</button>',
                         encoding="utf-8"
                     )
                 ) as generate_page:
