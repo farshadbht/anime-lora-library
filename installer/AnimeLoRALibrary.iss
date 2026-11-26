@@ -38,26 +38,66 @@ Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -Exe
 
 [Code]
 var
-  PreviousInstallPage: TInputDirWizardPage;
+  PreviousInstallPage: TWizardPage;
+  PreviousInstallEdit: TNewEdit;
+  PreviousInstallBrowseButton: TNewButton;
+
+procedure BrowsePreviousInstallClick(Sender: TObject);
+var
+  Directory: String;
+begin
+  Directory := PreviousInstallEdit.Text;
+  if BrowseForFolder(
+    'Select the folder containing your previous Anime LoRA Library data',
+    Directory,
+    False
+  ) then
+    PreviousInstallEdit.Text := Directory;
+end;
 
 procedure InitializeWizard();
+var
+  DescriptionLabel: TNewStaticText;
 begin
-  PreviousInstallPage := CreateInputDirPage(
+  { Use a custom edit instead of TInputDirWizardPage: the latter validates
+    the directory as a required input and prevents a fresh install when blank. }
+  PreviousInstallPage := CreateCustomPage(
     wpSelectDir,
     'Previous installation',
-    'Do you have an existing Anime LoRA Library?',
-    'Select the folder containing your previous installation. ' +
-    'Leave this field empty if this is a fresh installation and you do not need to migrate data.',
-    False,
-    ''
+    'Optional: migrate data from an earlier installation'
   );
 
-  PreviousInstallPage.Add('Previous installation folder:');
+  DescriptionLabel := TNewStaticText.Create(PreviousInstallPage);
+  DescriptionLabel.Parent := PreviousInstallPage.Surface;
+  DescriptionLabel.Left := ScaleX(0);
+  DescriptionLabel.Top := ScaleY(8);
+  DescriptionLabel.Width := PreviousInstallPage.SurfaceWidth;
+  DescriptionLabel.Height := ScaleY(42);
+  DescriptionLabel.AutoSize := False;
+  DescriptionLabel.WordWrap := True;
+  DescriptionLabel.Caption :=
+    'If you previously used Anime LoRA Library or Civitai Downloader, ' +
+    'select its old installation folder. Leave this field empty for a fresh installation.';
+
+  PreviousInstallEdit := TNewEdit.Create(PreviousInstallPage);
+  PreviousInstallEdit.Parent := PreviousInstallPage.Surface;
+  PreviousInstallEdit.Left := ScaleX(0);
+  PreviousInstallEdit.Top := ScaleY(58);
+  PreviousInstallEdit.Width := PreviousInstallPage.SurfaceWidth - ScaleX(92);
+  PreviousInstallEdit.Height := ScaleY(23);
+  PreviousInstallEdit.Text := '';
+
+  PreviousInstallBrowseButton := TNewButton.Create(PreviousInstallPage);
+  PreviousInstallBrowseButton.Parent := PreviousInstallPage.Surface;
+  PreviousInstallBrowseButton.Left := PreviousInstallEdit.Left + PreviousInstallEdit.Width + ScaleX(8);
+  PreviousInstallBrowseButton.Top := PreviousInstallEdit.Top - ScaleY(1);
+  PreviousInstallBrowseButton.Width := ScaleX(84);
+  PreviousInstallBrowseButton.Height := ScaleY(25);
+  PreviousInstallBrowseButton.Caption := 'Browse...';
+  PreviousInstallBrowseButton.OnClick := @BrowsePreviousInstallClick;
 
   if DirExists('C:\CivitaiDownloader') then
-    PreviousInstallPage.Values[0] := 'C:\CivitaiDownloader'
-  else
-    PreviousInstallPage.Values[0] := '';
+    PreviousInstallEdit.Text := 'C:\CivitaiDownloader';
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -68,8 +108,9 @@ begin
 
   if CurPageID = PreviousInstallPage.ID then
   begin
-    SourceRoot := Trim(PreviousInstallPage.Values[0]);
+    SourceRoot := Trim(PreviousInstallEdit.Text);
 
+    { Empty is valid and means skip migration. Only reject a non-empty bad path. }
     if (SourceRoot <> '') and (not DirExists(SourceRoot)) then
     begin
       MsgBox(
@@ -85,5 +126,5 @@ end;
 
 function GetSourceRoot(Param: String): String;
 begin
-  Result := Trim(PreviousInstallPage.Values[0]);
+  Result := Trim(PreviousInstallEdit.Text);
 end;
