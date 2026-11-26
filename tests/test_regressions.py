@@ -1002,6 +1002,7 @@ class LibraryInteractionEnhancementTests(unittest.TestCase):
         source = Path(library_generator.__file__).read_text(encoding="utf-8")
         self.assertIn('data-franchise="{escape(anime["name"], quote=True)}"', source)
         self.assertIn('data-character="{escape(character_key, quote=True)}"', source)
+        self.assertIn('data-name="{escape(character["name"], quote=True)}"', source)
         self.assertIn('data-checkpoint="{escape(checkpoint_text, quote=True)}"', source)
         self.assertIn('data-author="{escape(artist, quote=True)}"', source)
         self.assertIn('sessionStorage.setItem(libraryStateKey', source)
