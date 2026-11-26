@@ -113,15 +113,27 @@ async function openCheckpointFolder(button){
  button.textContent="Folder Opened";
  }catch(error){alert(error.message);button.textContent=old;}finally{button.disabled=false;}
 }
+async function selectCopyDestinationFolder(){
+ if(window.pywebview&&window.pywebview.api&&typeof window.pywebview.api.select_destination_folder==="function"){
+  return await window.pywebview.api.select_destination_folder();
+ }
+ if(window.pywebview){
+  await new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(new Error("The desktop folder picker did not initialize. Please close and reopen the app.")),8000);
+   window.addEventListener("pywebviewready",()=>{
+    clearTimeout(timeout);
+    if(window.pywebview&&window.pywebview.api&&typeof window.pywebview.api.select_destination_folder==="function")resolve();
+    else reject(new Error("The native folder picker is unavailable in this app session."));
+   },{once:true});
+  });
+  return await window.pywebview.api.select_destination_folder();
+ }
+ return window.prompt("Choose a destination folder path:");
+}
 async function copyCheckpointToFolder(button){
   let destination=null;
-  try{
-   if(window.pywebview&&window.pywebview.api&&typeof window.pywebview.api.select_destination_folder==="function"){
-    destination=await window.pywebview.api.select_destination_folder();
-   }else{
-    destination=window.prompt("Choose a destination folder in the desktop app, or enter its path:");
-   }
-  }catch(error){alert(error.message||"Could not open the folder picker.");return;}
+  try{destination=await selectCopyDestinationFolder();}
+  catch(error){alert(error.message||"Could not open the folder picker.");return;}
   if(destination===null)return;
   if(!String(destination).trim())return;
   const old=button.textContent;button.disabled=true;button.textContent="Copying...";
