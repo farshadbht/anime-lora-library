@@ -231,6 +231,7 @@ def generate():
                 <a class="character-row"
                    href="{escape(link, quote=True)}"
                    data-character="{escape(character_key, quote=True)}"
+                   data-name="{escape(character["name"], quote=True)}"
                    data-checkpoint="{escape(checkpoint_text, quote=True)}"
                    data-author="{escape(artist, quote=True)}"
                    data-search="{escape(search_text, quote=True)}">
@@ -2363,7 +2364,7 @@ function sortLibrary(column) {{
     }} else {{
         activeLibrarySort = {{ column, direction: "asc" }};
     }}
-    const field = column === "name" ? "character" : column;
+    const field = column === "name" ? "name" : column;
     document.querySelectorAll(".anime-section").forEach(section => {{
         const list = section.querySelector(".character-list");
         if (!list) return;
@@ -2393,8 +2394,13 @@ document.querySelectorAll(".column-sort").forEach(button => {{
 
 function applyColumnWidths(widths) {{
     if (!Array.isArray(widths) || widths.length !== 2) return;
-    const one = Math.max(18, Math.min(60, Number(widths[0]) || 32));
-    const two = Math.max(18, Math.min(60, Number(widths[1]) || 42));
+    let one = Math.max(18, Math.min(60, Number(widths[0]) || 32));
+    let two = Math.max(18, Math.min(60, Number(widths[1]) || 42));
+    if (one + two > 82) {{
+        const scale = 82 / (one + two);
+        one *= scale;
+        two *= scale;
+    }}
     document.documentElement.style.setProperty("--col-one", one + "%");
     document.documentElement.style.setProperty("--col-two", two + "%");
 }}
@@ -2418,8 +2424,8 @@ document.querySelectorAll(".column-resizer").forEach(handle => {{
         const move = moveEvent => {{
             const usable = Math.max(1, bounds.width - 24);
             const x = Math.max(0, Math.min(usable, moveEvent.clientX - bounds.left - 12));
-            if (resizeColumn === 1) first = Math.max(18, Math.min(60, x / usable * 100));
-            else second = Math.max(18, Math.min(60, (x / usable * 100) - first));
+            if (resizeColumn === 1) first = Math.max(18, Math.min(82 - second, 60, x / usable * 100));
+            else second = Math.max(18, Math.min(82 - first, 60, (x / usable * 100) - first));
             applyColumnWidths([first, second]);
         }};
         const up = () => {{
