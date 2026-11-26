@@ -113,6 +113,7 @@ def initialize_data():
             "mature_content_enabled", False
         )
         current_settings.setdefault("download_directory", "downloads")
+        current_settings.setdefault("comfyui_lora_directory", "")
 
     DOWNLOADS = configured_download_directory(DATA_ROOT, current_settings)
     managed_roots = current_settings.setdefault("managed_download_directories", [])
@@ -1251,6 +1252,30 @@ def library_health_check():
     }
 
 
+def update_comfyui_lora_directory(path):
+    """Save or clear the user's default ComfyUI LoRA destination."""
+    if not isinstance(path, str):
+        raise ValueError("Enter a valid ComfyUI LoRA folder.")
+    cleaned = path.strip().strip('"').strip("'").strip()
+    if cleaned:
+        candidate = Path(cleaned).expanduser()
+        try:
+            candidate = candidate.resolve(strict=True)
+        except OSError:
+            raise ValueError("The selected ComfyUI folder does not exist. Choose an existing folder.") from None
+        if not candidate.is_dir():
+            raise ValueError("The ComfyUI destination must be a folder.")
+        cleaned = str(candidate)
+
+    settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    settings["comfyui_lora_directory"] = cleaned
+    SETTINGS_PATH.write_text(
+        json.dumps(settings, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    return {"success": True, "comfyui_lora_directory": cleaned}
+
+
 def update_storage_directory(path):
     """Change the managed download root while pinning existing entries to their old paths."""
     global DOWNLOADS
@@ -1618,6 +1643,14 @@ def open_archive_folder(folder_name="", entry_id=None, target_kind="model", vers
 
 def copy_safetensors_to_folder(entry_id, destination, version_id=None):
     """Copy the selected LoRA version's SafeTensors files without modifying originals."""
+    if not isinstance(destination, str) or not destination.strip():
+        settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        destination = str(settings.get("comfyui_lora_directory") or "").strip()
+    if not destination:
+        raise ValueError(
+            "No default ComfyUI LoRA folder is saved. Set one in Settings or choose a folder."
+        )
+
     entry = _find_library_entry(entry_id)
     if entry is None:
         raise ValueError("The selected LoRA is no longer registered in the library.")
@@ -1957,7 +1990,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                 "success": True,
                 "mature_content_enabled": mature_content_enabled(settings),
                 "api_key_configured": bool(str(settings.get("api_key") or "").strip()),
-                "download_directory": str(DOWNLOADS)
+                "download_directory": str(DOWNLOADS),
+                "comfyui_lora_directory": str(settings.get("comfyui_lora_directory") or "")
             })
             return
         if not self._is_allowed_static_path():
@@ -2001,6 +2035,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/scan-import",
             "/import-models",
             "/storage-settings",
+            "/comfyui-settings",
             "/library-health",
             "/edit-franchise",
             "/create-franchise",
@@ -2041,6 +2076,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                 )
             elif route == "/storage-settings":
                 result = update_storage_directory(data.get("download_directory", ""))
+            elif route == "/comfyui-settings":
+                result = update_comfyui_lora_directory(data.get("comfyui_lora_directory", ""))
             elif route == "/library-health":
                 result = library_health_check()
             elif route == "/edit-franchise":
