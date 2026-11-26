@@ -640,7 +640,7 @@ footer {
         <button type="button" data-view="franchises"><span class="nav-icon">◈</span><span class="nav-label">Franchises</span></button>
         <button type="button" data-view="archives"><span class="nav-icon">▤</span><span class="nav-label">Archives</span></button>
         <button type="button" data-view="import"><span class="nav-icon">⇧</span><span class="nav-label">Import</span></button>
-        <button type="button" data-view="settings"><span class="nav-icon">⚙</span><span class="nav-label">Civitai API Key</span></button>
+        <button type="button" data-view="settings"><span class="nav-icon">⚙</span><span class="nav-label">Settings</span></button>
       </nav>
       <div class="workspace-content">
         <section class="view-section active" id="view-overview">
@@ -704,7 +704,13 @@ footer {
           </section>
         </section>
         <section class="view-section" id="view-settings">
-          <h2 class="overview-heading">Civitai API Key</h2>
+          <h2 class="overview-heading">Settings</h2>
+          <section class="panel">
+            <h2>Default ComfyUI LoRA folder</h2>
+            <p class="panel-description">Choose the ComfyUI models/loras folder once. The Copy Safetensors action will use this destination automatically. You can change or clear it at any time.</p>
+            <div class="storage-row"><input id="comfyui-lora-directory" type="text" placeholder="Select your ComfyUI\\models\\loras folder" autocomplete="off"><button class="restore-button" id="browse-comfyui-lora-button" type="button">Browse</button><button class="move-button" id="save-comfyui-lora-button" type="button">Save Default</button><button class="remove-button" id="clear-comfyui-lora-button" type="button">Clear</button></div>
+            <div class="status" id="comfyui-lora-status">Loading saved destination...</div>
+          </section>
           <section class="panel">
             <h2>Civitai API Key</h2>
             <p class="panel-description">A key is needed for authenticated downloads. You can add, replace, test or remove it at any time. The key is stored locally in your settings file and is never displayed again after saving.</p>
@@ -749,9 +755,9 @@ document.querySelectorAll(".manage-nav button").forEach(button => {
 
 const requestedView = new URLSearchParams(window.location.search).get("view");
 if (requestedView === "settings" && activateManageView(requestedView)) {
-    document.title = "Civitai API Key";
-    document.querySelector("header h1").textContent = "Civitai API Key";
-    document.querySelector("header .subtitle").textContent = "Manage your Civitai authentication key";
+    document.title = "Settings";
+    document.querySelector("header h1").textContent = "Settings";
+    document.querySelector("header .subtitle").textContent = "Manage application preferences and destinations";
     document.querySelector("main > .intro").hidden = true;
 }
 function escapeHtml(value) {
@@ -844,18 +850,42 @@ function renderFranchises(){
 document.getElementById("franchise-search").addEventListener("input",renderFranchises);renderFranchises();
 
 
-// Native folder selection in PyWebView, with a manual path fallback in browser mode.
+// Use the same native Windows folder picker as the detail-page copy action.
 async function chooseFolderInto(input){
  try{
-  if(window.pywebview&&window.pywebview.api&&window.pywebview.api.select_folder){
-   const selected=await window.pywebview.api.select_folder();if(selected)input.value=selected;
-  }else{
-   const selected=window.prompt("Enter or paste a folder path:",input.value);if(selected)input.value=selected;
-  }
+  const response=await fetch("/select-destination-folder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+  const result=await response.json();
+  if(!response.ok||!result.success)throw new Error(result.error||"Could not open the folder picker.");
+  if(!result.cancelled&&result.destination)input.value=result.destination;
  }catch(error){window.alert("Folder selection failed: "+error.message);}
 }
 document.getElementById("browse-storage-button").addEventListener("click",()=>chooseFolderInto(document.getElementById("download-directory")));
 document.getElementById("browse-import-button").addEventListener("click",()=>chooseFolderInto(document.getElementById("import-folder")));
+document.getElementById("browse-comfyui-lora-button").addEventListener("click",()=>chooseFolderInto(document.getElementById("comfyui-lora-directory")));
+const comfyuiLoraInput=document.getElementById("comfyui-lora-directory");
+const comfyuiLoraStatus=document.getElementById("comfyui-lora-status");
+async function loadComfyUiLoraDestination(){
+ try{
+  const response=await fetch("/app-settings");const result=await response.json();
+  if(!response.ok||!result.success)throw new Error(result.error||"Could not load settings.");
+  comfyuiLoraInput.value=result.comfyui_lora_directory||"";
+  comfyuiLoraStatus.textContent=comfyuiLoraInput.value?"Default destination saved. Copy actions will use this folder automatically.":"No default destination saved yet. Browse to your ComfyUI models/loras folder.";
+ }catch(error){comfyuiLoraStatus.textContent="ERROR: "+error.message;}
+}
+async function saveComfyUiLoraDestination(value){
+ const saveButton=document.getElementById("save-comfyui-lora-button"),clearButton=document.getElementById("clear-comfyui-lora-button");
+ saveButton.disabled=true;clearButton.disabled=true;comfyuiLoraStatus.textContent=value?"Saving default destination...":"Clearing default destination...";
+ try{
+  const response=await fetch("/comfyui-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({comfyui_lora_directory:value})});
+  const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not save the destination.");
+  comfyuiLoraInput.value=result.comfyui_lora_directory||"";
+  comfyuiLoraStatus.textContent=comfyuiLoraInput.value?"Saved. Copy Safetensors will now use this folder automatically.":"Default destination cleared. Copy actions will ask you to choose a folder.";
+ }catch(error){comfyuiLoraStatus.textContent="ERROR: "+error.message;}
+ finally{saveButton.disabled=false;clearButton.disabled=false;}
+}
+document.getElementById("save-comfyui-lora-button").addEventListener("click",()=>saveComfyUiLoraDestination(comfyuiLoraInput.value.trim()));
+document.getElementById("clear-comfyui-lora-button").addEventListener("click",()=>saveComfyUiLoraDestination(""));
+loadComfyUiLoraDestination();
 
 // Managed storage location
 const storageInput=document.getElementById("download-directory");
