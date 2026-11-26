@@ -50,6 +50,23 @@ PAGE_CACHE_PATH = DATA_ROOT / "config" / "library_pages"
 CATALOG_PATH = DATA_ROOT / "config" / "franchise_catalog.json"
 CATALOG_SEED_PATH = PROJECT_ROOT / "data" / "franchise_catalog_seed.json"
 DOWNLOAD_JOBS = DownloadJobManager(max_workers=1)
+FOLDER_PICKER = None
+
+
+def set_folder_picker(callback):
+    """Register the desktop-native folder picker for the local HTTP UI."""
+    global FOLDER_PICKER
+    FOLDER_PICKER = callback
+
+
+def choose_destination_folder():
+    """Open the native folder picker through the desktop window."""
+    if not callable(FOLDER_PICKER):
+        raise RuntimeError("The native folder picker is not connected to the desktop window.")
+    selected = FOLDER_PICKER()
+    if not selected:
+        return {"success": True, "cancelled": True, "destination": None}
+    return {"success": True, "cancelled": False, "destination": str(selected)}
 
 
 def initialize_data():
@@ -1948,6 +1965,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/move-character",
             "/open-folder",
             "/copy-checkpoint",
+            "/select-destination-folder",
             "/scan-import",
             "/import-models",
             "/storage-settings",
@@ -1967,7 +1985,9 @@ class LibraryHandler(SimpleHTTPRequestHandler):
 
             data = json.loads(self.rfile.read(length).decode("utf-8"))
 
-            if route == "/open-folder":
+            if route == "/select-destination-folder":
+                result = choose_destination_folder()
+            elif route == "/open-folder":
                 result = open_archive_folder(
                     data.get("folder", ""), data.get("entry_id"),
                     data.get("target", "model"), data.get("version_id")
