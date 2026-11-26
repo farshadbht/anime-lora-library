@@ -200,6 +200,7 @@ class DesktopApi:
 def main():
     print("Launching Anime LoRA Library...")
     width, height, min_size = get_initial_window_size()
+    api = DesktopApi()
     window = webview.create_window(
         title="Anime LoRA Library",
         html=SPLASH_HTML,
@@ -211,6 +212,7 @@ def main():
         confirm_close=True,
         js_api=api
     )
+    api.window = window
     window.events.closed += shutdown_owned_server
     webview.start(initialize_application, args=(window,))
 
