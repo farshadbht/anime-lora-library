@@ -1166,8 +1166,11 @@ class SafeTensorsCopyTests(unittest.TestCase):
         self.assertIn("api = DesktopApi()", desktop_source)
         self.assertIn("js_api=api", desktop_source)
         self.assertIn("api.window = window", desktop_source)
-        self.assertIn("window.pywebview.api.select_destination_folder()", offline_source)
-        self.assertIn("window.pywebview.api.select_destination_folder()", external_source)
+        self.assertIn('webview.settings["ALLOWED_ORIGINS"] = [f"http://{HOST}:{PORT}"]', desktop_source)
+        self.assertIn("window.addEventListener(\"pywebviewready\"", offline_source)
+        self.assertIn("window.addEventListener(\"pywebviewready\"", external_source)
+        self.assertIn("selectCopyDestinationFolder()", offline_source)
+        self.assertIn("selectCopyDestinationFolder()", external_source)
         self.assertNotIn('window.prompt(\n        "Enter the destination folder path', offline_source)
         self.assertNotIn('window.prompt("Enter the destination folder path', external_source)
 
