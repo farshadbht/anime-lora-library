@@ -69,16 +69,21 @@ class LibraryRecoveryTests(unittest.TestCase):
             with (
                 patch.object(library_server_module, "DOWNLOADS", downloads),
                 patch.object(library_server_module, "LIBRARY_PATH", library_path),
-                patch.object(library_server_module, "generate_offline_site"),
+                patch.object(library_server_module, "generate_offline_site") as generate_page,
             ):
                 first = library_server_module.recover_library_index()
                 second = library_server_module.recover_library_index()
 
             saved = json.loads(library_path.read_text(encoding="utf-8"))
+            recovered_entry = saved["anime"][0]["characters"][0]
             self.assertEqual(first, 1)
             self.assertEqual(second, 0)
             self.assertEqual(saved["anime"][0]["name"], "Recovered LoRAs")
-            self.assertEqual(saved["anime"][0]["characters"][0]["folder"], "ユキ Character")
+            self.assertEqual(recovered_entry["folder"], "ユキ Character")
+            self.assertTrue(recovered_entry["id"])
+            generate_page.assert_called_once_with(
+                archive, entry_id=recovered_entry["id"]
+            )
 
 
 class UserDataMigrationTests(unittest.TestCase):
