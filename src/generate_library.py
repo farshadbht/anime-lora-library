@@ -226,9 +226,13 @@ def generate():
                 checkpoint_text + " " + artist
             ).lower()
 
+            character_key = str(character.get("id") or character.get("folder") or character["name"])
             character_rows.append(f"""
                 <a class="character-row"
                    href="{escape(link, quote=True)}"
+                   data-character="{escape(character_key, quote=True)}"
+                   data-checkpoint="{escape(checkpoint_text, quote=True)}"
+                   data-author="{escape(artist, quote=True)}"
                    data-search="{escape(search_text, quote=True)}">
 
                     <span class="character-name">
@@ -254,7 +258,7 @@ def generate():
             continue
 
         anime_sections.append(f"""
-            <details class="anime-section">
+            <details class="anime-section" data-franchise="{escape(anime["name"], quote=True)}">
                 <summary>
                     <span class="anime-title">
                         {escape(anime["name"])}
@@ -268,9 +272,9 @@ def generate():
                 </summary>
 
                 <div class="column-headings">
-                    <span>Character Name</span>
-                    <span>Checkpoints</span>
-                    <span>Artist Name</span>
+                    <button type="button" class="column-sort" data-sort="name">Character <span class="sort-indicator"></span><i class="column-resizer" data-resize="1"></i></button>
+                    <button type="button" class="column-sort" data-sort="checkpoint">Checkpoint <span class="sort-indicator"></span><i class="column-resizer" data-resize="2"></i></button>
+                    <button type="button" class="column-sort" data-sort="author">Author <span class="sort-indicator"></span></button>
                 </div>
 
                 <div class="character-list">
@@ -1632,10 +1636,10 @@ main {{
 .column-headings,
 .character-row {{
     display: grid;
-    grid-template-columns: minmax(140px, 1.1fr)
-                           minmax(180px, 1.5fr)
-                           minmax(100px, .8fr);
-    gap: 12px;
+    grid-template-columns: minmax(120px, var(--col-one, 32%))
+                           minmax(140px, var(--col-two, 42%))
+                           minmax(100px, 1fr);
+    gap: 5px;
     align-items: center;
 }}
 
@@ -1646,6 +1650,43 @@ main {{
     text-transform: uppercase;
     border-top: 1px solid #383842;
     border-bottom: 1px solid #383842;
+}}
+.column-sort {{
+    position: relative;
+    min-width: 0;
+    padding: 2px 12px 2px 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    text-transform: uppercase;
+    font: inherit;
+    cursor: pointer;
+}}
+.column-sort:hover {{ color: #d8c2f4; }}
+.sort-indicator {{ color: #c9a7ff; margin-left: 4px; }}
+.column-resizer {{
+    position: absolute;
+    top: -7px;
+    right: -5px;
+    width: 10px;
+    height: calc(100% + 14px);
+    cursor: col-resize;
+    z-index: 3;
+}}
+.column-resizer::after {{
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 4px;
+    width: 2px;
+    background: transparent;
+}}
+.column-resizer:hover::after {{ background: #a77bea; }}
+.character-row.selected-character {{
+    background: #382e49;
+    box-shadow: inset 3px 0 #b99ae8;
 }}
 
 .character-list {{
@@ -1682,11 +1723,11 @@ main {{
 
 .hover-preview {{
     display: none;
-    position: absolute;
-    left: 100%;
-    top: -35px;
-    width: 170px;
-    max-height: 220px;
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 250px;
+    max-height: 300px;
     object-fit: contain;
     background: #17171d;
     border: 1px solid #a77bea;
@@ -1722,10 +1763,15 @@ footer {{
                                minmax(100px, 1.2fr);
     }}
 
-    .column-headings span:last-child,
+    .column-headings .column-sort:last-of-type,
     .character-row .artist {{
         display: none;
     }}
+    .column-headings,
+    .character-row {{
+        grid-template-columns: minmax(90px, 1fr) minmax(100px, 1.2fr);
+    }}
+    .column-resizer {{ display: none; }}
 
     .hover-preview {{
         left: auto;
@@ -2290,30 +2336,145 @@ civitaiResetSortButton.addEventListener("click",()=>{{
 }});
 
 function filterLibrary() {{
-    const query = document.getElementById("search")
-        .value.toLowerCase().trim();
-
+    const query = document.getElementById("search").value.toLowerCase().trim();
     let visibleSections = 0;
-
     document.querySelectorAll(".anime-section").forEach(section => {{
         let visibleRows = 0;
-
         section.querySelectorAll(".character-row").forEach(row => {{
             const matches = row.dataset.search.includes(query);
             row.style.display = matches ? "grid" : "none";
-
             if (matches) visibleRows++;
         }});
-
         section.style.display = visibleRows ? "" : "none";
-        section.open = query.length > 0 && visibleRows > 0;
-
+        if (query.length > 0) section.open = visibleRows > 0;
         if (visibleRows) visibleSections++;
     }});
-
     document.getElementById("empty-message").style.display =
         visibleSections === 0 ? "block" : "none";
 }}
+
+const libraryStateKey = "anime-lora-library-return-state";
+const columnWidthKey = "anime-lora-library-column-widths";
+let activeLibrarySort = {{ column: "", direction: "asc" }};
+
+function sortLibrary(column) {{
+    if (activeLibrarySort.column === column) {{
+        activeLibrarySort.direction = activeLibrarySort.direction === "asc" ? "desc" : "asc";
+    }} else {{
+        activeLibrarySort = {{ column, direction: "asc" }};
+    }}
+    const field = column === "name" ? "character" : column;
+    document.querySelectorAll(".anime-section").forEach(section => {{
+        const list = section.querySelector(".character-list");
+        if (!list) return;
+        const rows = Array.from(list.querySelectorAll(".character-row"));
+        rows.sort((a, b) => {{
+            const left = (a.dataset[field] || "").trim();
+            const right = (b.dataset[field] || "").trim();
+            const result = left.localeCompare(right, undefined, {{ numeric: true, sensitivity: "base" }});
+            return activeLibrarySort.direction === "asc" ? result : -result;
+        }});
+        rows.forEach(row => list.appendChild(row));
+    }});
+    document.querySelectorAll(".column-sort").forEach(button => {{
+        const indicator = button.querySelector(".sort-indicator");
+        if (indicator) indicator.textContent = button.dataset.sort === column
+            ? (activeLibrarySort.direction === "asc" ? "▲" : "▼") : "";
+        button.setAttribute("aria-sort", button.dataset.sort === column
+            ? (activeLibrarySort.direction === "asc" ? "ascending" : "descending") : "none");
+    }});
+}}
+document.querySelectorAll(".column-sort").forEach(button => {{
+    button.addEventListener("click", event => {{
+        if (event.target.closest(".column-resizer")) return;
+        sortLibrary(button.dataset.sort);
+    }});
+}});
+
+function applyColumnWidths(widths) {{
+    if (!Array.isArray(widths) || widths.length !== 2) return;
+    const one = Math.max(18, Math.min(60, Number(widths[0]) || 32));
+    const two = Math.max(18, Math.min(60, Number(widths[1]) || 42));
+    document.documentElement.style.setProperty("--col-one", one + "%");
+    document.documentElement.style.setProperty("--col-two", two + "%");
+}}
+try {{
+    const savedWidths = JSON.parse(localStorage.getItem(columnWidthKey) || "null");
+    if (savedWidths) applyColumnWidths(savedWidths);
+}} catch (_) {{}}
+document.querySelectorAll(".column-resizer").forEach(handle => {{
+    handle.addEventListener("pointerdown", event => {{
+        event.preventDefault();
+        const header = handle.closest(".column-headings");
+        const bounds = header.getBoundingClientRect();
+        const style = getComputedStyle(document.documentElement);
+        const readPercent = (name, fallback) => {{
+            const raw = style.getPropertyValue(name).trim();
+            return raw.endsWith("%") ? Number(raw.slice(0, -1)) : fallback;
+        }};
+        let first = readPercent("--col-one", 32);
+        let second = readPercent("--col-two", 42);
+        const resizeColumn = Number(handle.dataset.resize);
+        const move = moveEvent => {{
+            const usable = Math.max(1, bounds.width - 24);
+            const x = Math.max(0, Math.min(usable, moveEvent.clientX - bounds.left - 12));
+            if (resizeColumn === 1) first = Math.max(18, Math.min(60, x / usable * 100));
+            else second = Math.max(18, Math.min(60, (x / usable * 100) - first));
+            applyColumnWidths([first, second]);
+        }};
+        const up = () => {{
+            document.removeEventListener("pointermove", move);
+            try {{ localStorage.setItem(columnWidthKey, JSON.stringify([first, second])); }} catch (_) {{}}
+        }};
+        document.addEventListener("pointermove", move);
+        document.addEventListener("pointerup", up, {{ once: true }});
+    }});
+}});
+
+document.querySelectorAll(".character-row").forEach(row => {{
+    row.addEventListener("click", () => {{
+        const section = row.closest(".anime-section");
+        const state = {{
+            franchise: section ? section.dataset.franchise : "",
+            character: row.dataset.character || "",
+            search: document.getElementById("search").value,
+            scrollY: window.scrollY
+        }};
+        try {{ sessionStorage.setItem(libraryStateKey, JSON.stringify(state)); }} catch (_) {{}}
+    }});
+    const preview = row.querySelector(".hover-preview");
+    if (!preview) return;
+    row.addEventListener("pointerenter", () => {{ preview.style.display = "block"; }});
+    row.addEventListener("pointermove", event => {{
+        const margin = 14, width = preview.offsetWidth || 250, height = preview.offsetHeight || 220;
+        const left = Math.min(event.clientX + margin, window.innerWidth - width - 8);
+        const top = Math.min(event.clientY + margin, window.innerHeight - height - 8);
+        preview.style.left = Math.max(8, left) + "px";
+        preview.style.top = Math.max(8, top) + "px";
+    }});
+    row.addEventListener("pointerleave", () => {{ preview.style.display = "none"; }});
+}});
+try {{
+    const savedState = JSON.parse(sessionStorage.getItem(libraryStateKey) || "null");
+    if (savedState) {{
+        const search = document.getElementById("search");
+        search.value = savedState.search || "";
+        if (search.value) filterLibrary();
+        const section = Array.from(document.querySelectorAll(".anime-section"))
+            .find(item => item.dataset.franchise === savedState.franchise);
+        if (section) section.open = true;
+        const selected = Array.from(document.querySelectorAll(".character-row"))
+            .find(row => row.dataset.character === savedState.character);
+        if (selected) {{
+            selected.classList.add("selected-character");
+            requestAnimationFrame(() => {{
+                selected.scrollIntoView({{ block: "center", behavior: "auto" }});
+                window.scrollTo({{ top: Math.max(0, Number(savedState.scrollY) || 0), behavior: "auto" }});
+            }});
+        }}
+        sessionStorage.removeItem(libraryStateKey);
+    }}
+}} catch (_) {{}}
 </script>
 
 </body>
