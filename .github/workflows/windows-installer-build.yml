@@ -12,6 +12,7 @@ on:
       - "installer/**"
       - "scripts/build_windows.ps1"
       - "src/**"
+      - "tests/**"
       - "requirements*.txt"
       - "pyproject.toml"
 
