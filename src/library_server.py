@@ -113,6 +113,27 @@ def initialize_data():
 
     # Keep the legacy library structure while adding a unified local catalog.
     current_library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    # Give legacy entries a stable ID so every detail page and action can
+    # address the same library record, including entries imported by older builds.
+    assigned_entry_ids = set()
+    repaired_entry_ids = False
+    for franchise in current_library.get("anime", []):
+        if not isinstance(franchise, dict):
+            continue
+        for entry in franchise.get("characters", []):
+            if not isinstance(entry, dict):
+                continue
+            entry_id = str(entry.get("id") or "").strip()
+            if not entry_id or entry_id in assigned_entry_ids:
+                entry_id = str(uuid.uuid4())
+                entry["id"] = entry_id
+                repaired_entry_ids = True
+            assigned_entry_ids.add(entry_id)
+    if repaired_entry_ids:
+        LIBRARY_PATH.write_text(
+            json.dumps(current_library, ensure_ascii=False, indent=2),
+            encoding="utf-8"
+        )
     reconciliation_roots = [DOWNLOADS]
     for configured_root in current_settings.get("managed_download_directories", []):
         try:
