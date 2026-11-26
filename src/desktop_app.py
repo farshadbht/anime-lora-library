@@ -4,6 +4,7 @@ import os
 import socket
 import sys
 import threading
+import time
 
 import webview
 
@@ -69,13 +70,14 @@ body {
 }
 h1 { margin: 0; font-size: 23px; letter-spacing: .2px; }
 p { margin: 10px 0 25px; color: #9995a6; font-size: 13px; }
-.track { width: 100%; height: 4px; overflow: hidden; border-radius: 8px; background: #302d39; }
+.track { width: 100%; height: 5px; overflow: hidden; border-radius: 8px; background: #302d39; }
 .track::after {
-    display: block; width: 38%; height: 100%; border-radius: inherit;
+    display: block; width: 100%; height: 100%; border-radius: inherit;
     background: linear-gradient(90deg, #68449a, #c9a7ff);
-    content: ""; animation: loading 1.25s ease-in-out infinite;
+    content: ""; transform: scaleX(0); transform-origin: left;
+    animation: loading 3s linear forwards;
 }
-@keyframes loading { from { transform: translateX(-110%); } to { transform: translateX(280%); } }
+@keyframes loading { to { transform: scaleX(1); } }
 #status { margin-top: 13px; color: #777382; font-size: 11px; }
 </style>
 </head>
@@ -104,6 +106,7 @@ def initialize_application(window):
     """Prepare local data and the HTTP server while the splash screen is visible."""
     global OWNED_SERVER
     try:
+        splash_started = time.monotonic()
         os.chdir(PROJECT_ROOT)
         library_server.initialize_data()
         library_server.generate()
@@ -125,6 +128,9 @@ def initialize_application(window):
             )
             server_thread.start()
 
+        remaining_splash_time = 3.0 - (time.monotonic() - splash_started)
+        if remaining_splash_time > 0:
+            time.sleep(remaining_splash_time)
         window.load_url(LIBRARY_URL)
     except Exception as error:
         print(f"Could not start Anime LoRA Library: {error}")
@@ -167,8 +173,8 @@ def get_initial_window_size():
     except (AttributeError, OSError):
         screen_width, screen_height = 1366, 768
 
-    width = max(800, min(1400, int(screen_width * 0.92)))
-    height = max(560, min(900, int(screen_height * 0.88)))
+    width = max(800, min(1900, int(screen_width * 0.96)))
+    height = max(560, min(1200, int(screen_height * 0.94)))
     return width, height, (min(720, width), min(480, height))
 
 
