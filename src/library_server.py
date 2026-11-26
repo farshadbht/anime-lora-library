@@ -69,6 +69,25 @@ def choose_destination_folder():
     return {"success": True, "cancelled": False, "destination": str(selected)}
 
 
+def ensure_library_entry_ids(library):
+    """Assign unique, persistent IDs to legacy entries that predate stable IDs."""
+    seen = set()
+    changed = False
+    for franchise in library.get("anime", []):
+        if not isinstance(franchise, dict):
+            continue
+        for entry in franchise.get("characters", []):
+            if not isinstance(entry, dict):
+                continue
+            entry_id = str(entry.get("id") or "").strip()
+            if not entry_id or entry_id in seen:
+                entry_id = str(uuid.uuid4())
+                entry["id"] = entry_id
+                changed = True
+            seen.add(entry_id)
+    return changed
+
+
 def initialize_data():
     """Create app data and migrate the legacy library index without losing entries."""
     global DOWNLOADS, LIBRARY_PATH
@@ -113,22 +132,8 @@ def initialize_data():
 
     # Keep the legacy library structure while adding a unified local catalog.
     current_library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
-    # Give legacy entries a stable ID so every detail page and action can
-    # address the same library record, including entries imported by older builds.
-    assigned_entry_ids = set()
-    repaired_entry_ids = False
-    for franchise in current_library.get("anime", []):
-        if not isinstance(franchise, dict):
-            continue
-        for entry in franchise.get("characters", []):
-            if not isinstance(entry, dict):
-                continue
-            entry_id = str(entry.get("id") or "").strip()
-            if not entry_id or entry_id in assigned_entry_ids:
-                entry_id = str(uuid.uuid4())
-                entry["id"] = entry_id
-                repaired_entry_ids = True
-            assigned_entry_ids.add(entry_id)
+    # Give legacy entries stable IDs so detail pages and actions can find them.
+    repaired_entry_ids = ensure_library_entry_ids(current_library)
     if repaired_entry_ids:
         LIBRARY_PATH.write_text(
             json.dumps(current_library, ensure_ascii=False, indent=2),
