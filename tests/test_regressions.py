@@ -1027,5 +1027,95 @@ class LibraryInteractionEnhancementTests(unittest.TestCase):
         self.assertIn('"open-checkpoint-button" in page_html', source)
         self.assertIn('"Open Safetensors Folder" not in page_html', source)
 
+class SafeTensorsCopyTests(unittest.TestCase):
+    def _create_library_fixture(self, root):
+        downloads = root / "downloads"
+        source_root = downloads / "Fixture Character"
+        version_one = source_root / "Versions" / "v1 [101]" / "Files"
+        version_two = source_root / "Versions" / "v2 [202]" / "Files"
+        version_one.mkdir(parents=True)
+        version_two.mkdir(parents=True)
+        first = version_one / "fixture-v1.safetensors"
+        second = version_two / "fixture-v2.safetensors"
+        first.write_bytes(b"version one weights")
+        second.write_bytes(b"version two weights")
+        library_path = root / "config" / "library.json"
+        library_path.parent.mkdir(parents=True)
+        library_path.write_text(json.dumps({
+            "anime": [{
+                "name": "Fixture Franchise",
+                "characters": [{
+                    "id": "fixture-entry",
+                    "name": "Fixture Character",
+                    "folder": "Fixture Character",
+                    "storage_type": "managed",
+                    "storage_path": str(source_root),
+                    "checkpoint_files": [
+                        first.relative_to(source_root).as_posix(),
+                        second.relative_to(source_root).as_posix()
+                    ]
+                }]
+            }]
+        }), encoding="utf-8")
+        return downloads, library_path, first, second
+
+    def test_copy_safetensors_copies_only_the_selected_version_and_keeps_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads, library_path, first, second = self._create_library_fixture(root)
+            destination = root / "ComfyUI" / "models" / "loras"
+            destination.mkdir(parents=True)
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+            ):
+                result = library_server_module.copy_safetensors_to_folder(
+                    "fixture-entry", str(destination), version_id="101"
+                )
+
+            copied = destination / first.name
+            self.assertEqual(result["copied"], [first.name])
+            self.assertTrue(copied.is_file())
+            self.assertEqual(copied.read_bytes(), first.read_bytes())
+            self.assertTrue(first.is_file())
+            self.assertFalse((destination / second.name).exists())
+            self.assertTrue(second.is_file())
+
+    def test_copy_safetensors_never_overwrites_existing_destination_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads, library_path, first, _second = self._create_library_fixture(root)
+            destination = root / "ComfyUI" / "models" / "loras"
+            destination.mkdir(parents=True)
+            existing = destination / first.name
+            existing.write_bytes(b"user existing model")
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+            ):
+                with self.assertRaisesRegex(FileExistsError, "No files were overwritten"):
+                    library_server_module.copy_safetensors_to_folder(
+                        "fixture-entry", str(destination), version_id="101"
+                    )
+
+            self.assertEqual(existing.read_bytes(), b"user existing model")
+            self.assertTrue(first.is_file())
+
+    def test_detail_pages_offer_copy_action_and_installer_allows_empty_migration_path(self):
+        offline_source = Path(generate_offline_site.__code__.co_filename).read_text(encoding="utf-8")
+        external_source = Path(library_server_module.__file__).with_name("external_model_page.py").read_text(encoding="utf-8")
+        installer_source = (
+            Path(__file__).resolve().parents[1] / "installer" / "AnimeLoRALibrary.iss"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Copy Safetensors to Folder", offline_source)
+        self.assertIn("/copy-checkpoint", offline_source)
+        self.assertIn("Copy Safetensors to Folder", external_source)
+        self.assertIn("/copy-checkpoint", external_source)
+        self.assertIn("CreateCustomPage", installer_source)
+        self.assertIn("Leave this field empty for a fresh installation.", installer_source)
+        self.assertNotIn("TInputDirWizardPage", installer_source)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
