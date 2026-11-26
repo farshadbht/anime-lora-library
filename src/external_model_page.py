@@ -79,6 +79,8 @@ header{padding:22px 5%;background:#22222b;border-bottom:1px solid #383842}
 main{max-width:1200px;margin:25px auto;padding:0 4%}
 a{color:#c9a7ff}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
 button,.back{border:0;border-radius:6px;padding:10px 14px;background:#49316b;color:white;text-decoration:none;cursor:pointer}
+button.copy-checkpoint-button{background:#347e75}
+button.copy-checkpoint-button:hover{background:#41988d}
 .panel{background:#22222b;border:1px solid #383842;border-radius:9px;padding:18px;margin-bottom:16px}
 h1{margin:0 0 8px}.muted{color:#999;font-size:12px}
 ul{list-style:none;padding:0;margin:0}li{display:flex;justify-content:space-between;gap:15px;padding:12px 0;border-bottom:1px solid #383842}
@@ -88,7 +90,8 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 </style></head><body>
 <header><div class="actions"><a class="back" href="/downloads/index.html">← Back to Library</a>
 <button type="button" onclick="openFolder(this)">Open LoRA Folder</button>
-<button type="button" onclick="openCheckpointFolder(this)" __CHECKPOINT_DISABLED__>Open Safetensors Folder</button></div>
+<button type="button" onclick="openCheckpointFolder(this)" __CHECKPOINT_DISABLED__>Open Safetensors Folder</button>
+<button class="copy-checkpoint-button" type="button" onclick="copyCheckpointToFolder(this)" __COPY_DISABLED__>Copy Safetensors to Folder</button></div>
 <h1>__TITLE__</h1><div class="muted">Created by __CREATOR__ · Externally registered (files remain in original location)</div></header>
 <main>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
@@ -110,8 +113,20 @@ async function openCheckpointFolder(button){
  button.textContent="Folder Opened";
  }catch(error){alert(error.message);button.textContent=old;}finally{button.disabled=false;}
 }
+async function copyCheckpointToFolder(button){
+ const destination=window.prompt("Enter the destination folder path (for example, your ComfyUI\\models\\loras folder):");
+ if(destination===null)return;
+ if(!destination.trim()){alert("Enter a destination folder path.");return;}
+ const old=button.textContent;button.disabled=true;button.textContent="Copying...";
+ try{
+  const response=await fetch("/copy-checkpoint",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entry_id:__ENTRY_ID__,destination:destination.trim()})});
+  const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not copy the SafeTensors file.");
+  alert(result.message+"\\nDestination: "+result.destination);button.textContent="Copied!";
+ }catch(error){alert(error.message);button.textContent=old;}finally{button.disabled=false;}
+}
 </script></body></html>"""
     page = (page.replace("__CHECKPOINT_DISABLED__", "" if safetensors_found else "disabled")
+        .replace("__COPY_DISABLED__", "" if safetensors_found else "disabled")
         .replace("__TITLE__", html.escape(model_name))
         .replace("__CREATOR__", html.escape(str(creator_name)))
         .replace("__FILES__", "".join(checkpoint_cards) or "<li>No checkpoint files found.</li>")
