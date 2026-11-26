@@ -75,7 +75,7 @@ p { margin: 10px 0 25px; color: #9995a6; font-size: 13px; }
     display: block; width: 100%; height: 100%; border-radius: inherit;
     background: linear-gradient(90deg, #68449a, #c9a7ff);
     content: ""; transform: scaleX(0); transform-origin: left;
-    animation: loading 3s linear forwards;
+    animation: loading 5s linear forwards;
 }
 @keyframes loading { to { transform: scaleX(1); } }
 #status { margin-top: 13px; color: #777382; font-size: 11px; }
@@ -128,7 +128,7 @@ def initialize_application(window):
             )
             server_thread.start()
 
-        remaining_splash_time = 3.0 - (time.monotonic() - splash_started)
+        remaining_splash_time = 5.0 - (time.monotonic() - splash_started)
         if remaining_splash_time > 0:
             time.sleep(remaining_splash_time)
         window.load_url(LIBRARY_URL)
