@@ -156,7 +156,9 @@ def refresh_offline_pages():
                             page_html = page_path.read_text(encoding="utf-8")
                         except (OSError, UnicodeError):
                             page_html = ""
-                    if "Open Safetensors Folder" not in page_html or "openCheckpointFolder" not in page_html:
+                    if ("Open Safetensors Folder" not in page_html or "openCheckpointFolder" not in page_html
+                        or "copy-checkpoint-button" not in page_html
+                        or "copyCheckpointToFolder" not in page_html):
                         generate_external_model_page(entry, page_path)
                         refreshed += 1
                 continue
@@ -176,6 +178,7 @@ def refresh_offline_pages():
                         f"const MODEL_ENTRY_ID = {expected_id};" in cached_html
                         and ('href="/downloads/index.html"' in cached_html or 'href="../index.html"' in cached_html)
                         and "open-checkpoint-button" in cached_html
+                        and "copy-checkpoint-button" in cached_html
                     ):
                         continue
                 generate_offline_site(
@@ -208,6 +211,7 @@ def refresh_offline_pages():
                     f"const MODEL_ENTRY_ID = {expected_id};" in page_html
                     and ('href="/downloads/index.html"' in page_html or 'href="../index.html"' in page_html)
                     and "open-checkpoint-button" in page_html
+                    and "copy-checkpoint-button" in page_html
                 ):
                     continue
 
@@ -236,7 +240,8 @@ def refresh_offline_pages():
             page_html = page_path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             continue
-        if "open-folder-button" in page_html and "open-checkpoint-button" in page_html:
+        if ("open-folder-button" in page_html and "open-checkpoint-button" in page_html
+                and "copy-checkpoint-button" in page_html):
             continue
         try:
             generate_offline_site(folder)
@@ -1552,6 +1557,94 @@ def open_archive_folder(folder_name="", entry_id=None, target_kind="model", vers
     return {"success": True}
 
 
+def copy_safetensors_to_folder(entry_id, destination, version_id=None):
+    """Copy the selected LoRA version's SafeTensors files without modifying originals."""
+    entry = _find_library_entry(entry_id)
+    if entry is None:
+        raise ValueError("The selected LoRA is no longer registered in the library.")
+
+    if not isinstance(destination, str) or not destination.strip():
+        raise ValueError("Enter the destination folder path.")
+
+    destination_path = Path(destination.strip().strip('"').strip("'")).expanduser()
+    try:
+        destination_path = destination_path.resolve(strict=True)
+    except OSError:
+        raise ValueError("The destination folder does not exist. Check the path and try again.") from None
+    if not destination_path.is_dir():
+        raise ValueError("The destination path is not a folder.")
+
+    try:
+        entry_root = resolve_entry_storage_path(entry, DOWNLOADS).resolve(strict=True)
+    except (OSError, ValueError):
+        raise ValueError("The selected LoRA's source folder is no longer available.") from None
+
+    selected_files = []
+    for candidate in checkpoint_paths_for_entry(entry, DOWNLOADS):
+        try:
+            source = Path(candidate).resolve(strict=True)
+            source.relative_to(entry_root)
+        except (OSError, ValueError):
+            continue
+        if not source.is_file() or source.suffix.casefold() != ".safetensors":
+            continue
+        if version_id not in (None, "") and not any(
+            f"[{version_id}]" in part for part in source.parts
+        ):
+            continue
+        selected_files.append(source)
+
+    selected_files = sorted(set(selected_files), key=lambda item: str(item).casefold())
+    if not selected_files:
+        if version_id not in (None, ""):
+            raise ValueError(f"No .safetensors file was found for version {version_id}.")
+        raise ValueError("No .safetensors files were found for this LoRA.")
+
+    # Preflight every destination before copying anything. Never overwrite user files.
+    targets = []
+    seen_names = set()
+    already_present = []
+    for source in selected_files:
+        target = destination_path / source.name
+        name_key = source.name.casefold()
+        if name_key in seen_names:
+            raise ValueError(
+                "More than one selected checkpoint has the same filename. "
+                "Choose a version containing uniquely named files."
+            )
+        seen_names.add(name_key)
+
+        try:
+            if target.resolve(strict=True) == source:
+                already_present.append(source.name)
+                continue
+        except OSError:
+            pass
+
+        if target.exists():
+            raise FileExistsError(
+                f"'{source.name}' already exists in the destination. "
+                "No files were overwritten; rename or move the existing file first."
+            )
+        targets.append((source, target))
+
+    copied = []
+    for source, target in targets:
+        shutil.copy2(source, target)
+        copied.append(target.name)
+
+    return {
+        "success": True,
+        "destination": str(destination_path),
+        "copied": copied,
+        "already_present": already_present,
+        "message": (
+            f"Copied {len(copied)} SafeTensors file(s) to the selected folder."
+            if copied else "The selected SafeTensors file(s) are already in that folder."
+        )
+    }
+
+
 def restore_character(folder_name, anime_name):
     """Restore an existing archive to an anime category without downloading."""
     if not anime_name or not anime_name.strip():
@@ -1840,6 +1933,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/delete-character",
             "/move-character",
             "/open-folder",
+            "/copy-checkpoint",
             "/scan-import",
             "/import-models",
             "/storage-settings",
@@ -1863,6 +1957,12 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                 result = open_archive_folder(
                     data.get("folder", ""), data.get("entry_id"),
                     data.get("target", "model"), data.get("version_id")
+                )
+            elif route == "/copy-checkpoint":
+                result = copy_safetensors_to_folder(
+                    data.get("entry_id"),
+                    data.get("destination", ""),
+                    data.get("version_id")
                 )
             elif route == "/scan-import":
                 result = scan_external_models(data.get("folder", ""))
