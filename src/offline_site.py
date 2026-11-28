@@ -717,7 +717,7 @@ footer {{
 
     {''.join(gallery_html)}
 
-    <section class="model-overview">
+    <section class="model-overview" data-layout-position="after-gallery">
         <section class="panel description-panel">
             <h2>Model Description</h2>
             <div class="description">{description}</div>
