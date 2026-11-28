@@ -2513,9 +2513,20 @@ if (selectedUpdateButton) selectedUpdateButton.addEventListener("click", () => {
     if (!ids.length) {{ globalMaintenanceStatus.textContent = "Select at least one LoRA first."; return; }}
     runMaintenance("update", null, selectedUpdateButton, globalMaintenanceStatus, ids);
 }});
+function syncSelectAllMaintenance() {{
+    if (!selectAllMaintenance) return;
+    const inputs = Array.from(document.querySelectorAll(".maintenance-entry-select"));
+    const checked = inputs.filter(input => input.checked).length;
+    selectAllMaintenance.checked = inputs.length > 0 && checked === inputs.length;
+    selectAllMaintenance.indeterminate = checked > 0 && checked < inputs.length;
+}}
 if (selectAllMaintenance) selectAllMaintenance.addEventListener("change", () => {{
     document.querySelectorAll(".maintenance-entry-select").forEach(input => input.checked = selectAllMaintenance.checked);
+    syncSelectAllMaintenance();
 }});
+document.querySelectorAll(".maintenance-entry-select").forEach(input =>
+    input.addEventListener("change", syncSelectAllMaintenance)
+);
 document.querySelectorAll(".entry-maintenance-button").forEach(button => {{
     button.addEventListener("click", event => {{
         event.preventDefault(); event.stopPropagation();
