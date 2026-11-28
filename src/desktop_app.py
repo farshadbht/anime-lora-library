@@ -40,7 +40,7 @@ APP_LOGO_PATH = PROJECT_ROOT / "assets" / "app_logo.png"
 APP_LOGO_DATA_URI = "data:image/png;base64," + base64.b64encode(APP_LOGO_PATH.read_bytes()).decode("ascii")
 
 
-SPLASH_HTML = f"""<!DOCTYPE html>
+SPLASH_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -88,7 +88,7 @@ p { margin: 10px 0 25px; color: #9995a6; font-size: 13px; }
 </head>
 <body>
 <main class="splash">
-    <img class="app-logo" src="{APP_LOGO_DATA_URI}" alt="Anime LoRA Library">
+    <img class="app-logo" src="__APP_LOGO_DATA_URI__" alt="Anime LoRA Library">
     <h1>Anime LoRA Library</h1>
     <p>Your collection is getting ready.</p>
     <div class="track" role="progressbar" aria-label="Loading"></div>
@@ -96,7 +96,7 @@ p { margin: 10px 0 25px; color: #9995a6; font-size: 13px; }
 </main>
 </body>
 </html>
-"""
+""".replace("__APP_LOGO_DATA_URI__", APP_LOGO_DATA_URI)
 
 
 def server_already_running():
