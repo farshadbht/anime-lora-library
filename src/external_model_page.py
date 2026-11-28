@@ -245,7 +245,9 @@ async function removeCheckpointFromComfyUI(button){
   const settingsResponse=await fetch("/app-settings");const settings=await settingsResponse.json();
   if(!settingsResponse.ok||!settings.success)throw new Error(settings.error||"Could not read the saved ComfyUI destination.");
   destination=String(settings.comfyui_lora_directory||"").trim();
-  if(!destination){alert("Set your ComfyUI LoRA folder in Settings before removing copied files.");return;}
+  if(!destination)destination=await selectCopyDestinationFolder();
+  if(destination===null)return;
+  if(!String(destination).trim()){alert("Choose a ComfyUI LoRA folder first.");return;}
  }catch(error){alert(error.message||"Could not read the saved ComfyUI destination.");return;}
  if(!confirm("Remove the checkpoint files copied for this LoRA from the configured ComfyUI folder? The original downloaded archive will not be touched."))return;
  const old=button.textContent;button.disabled=true;button.textContent="Removing...";
