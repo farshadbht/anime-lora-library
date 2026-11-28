@@ -5,7 +5,7 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlparse, unquote, parse_qsl, urlencode, urlunparse
+from urllib.parse import urlparse, unquote
 
 import requests
 from requests.exceptions import (
@@ -293,7 +293,7 @@ def download_file(
             if status_code in {401, 403}:
                 raise DownloadNetworkError(
                     f"Download authorization was rejected (HTTP {status_code}). "
-                    "Verify the saved Civitai API key is valid and that your account is allowed to download this model."
+                    "Check the Civitai API key and its permissions."
                 ) from error
             if not retryable:
                 raise
@@ -364,12 +364,7 @@ def download_file(
     return (destination, True) if return_status else destination
 
 def _session_for_model_download(api, url):
-    """Prepare a safe download session and carry Civitai auth through file redirects.
-
-    Civitai's download endpoint redirects to external file hosts. Requests strips
-    Authorization headers on cross-host redirects, so Civitai download URLs need
-    the token query parameter. Never attach that token to non-Civitai hosts.
-    """
+    """Use API credentials only for HTTPS URLs on Civitai-owned hosts."""
     parsed = urlparse(str(url or ""))
     if parsed.scheme.lower() != "https" or not parsed.hostname:
         raise ValueError("Model download URLs must use HTTPS.")
@@ -382,33 +377,12 @@ def _session_for_model_download(api, url):
         "www.civitai.red",
         "image.civitai.com"
     }
-    trusted = hostname in trusted_hosts
+    if hostname in trusted_hosts:
+        return api.session, None
+
     session = requests.Session()
-    source_headers = getattr(getattr(api, "session", None), "headers", {})
-    session.headers.update({
-        key: value for key, value in source_headers.items()
-        if str(key).casefold() != "authorization"
-    })
-    if not session.headers.get("User-Agent"):
-        session.headers["User-Agent"] = "CivitaiLoRADownloader/1.0"
-
-    source_cookies = getattr(getattr(api, "session", None), "cookies", None)
-    if source_cookies is not None:
-        session.cookies.update(source_cookies)
-
-    download_url = str(url)
-    authorization = source_headers.get("Authorization") if hasattr(source_headers, "get") else None
-    if trusted and authorization:
-        scheme, _, token = str(authorization).partition(" ")
-        if scheme.casefold() == "bearer" and token.strip():
-            query = [
-                (key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
-                if key.casefold() != "token"
-            ]
-            query.append(("token", token.strip()))
-            download_url = urlunparse(parsed._replace(query=urlencode(query)))
-
-    return session, session, download_url
+    session.headers.update({"User-Agent": "CivitaiLoRADownloader/1.0"})
+    return session, session
 
 
 def _model_file_destination(files_folder, model_file, index, used_names):
@@ -493,7 +467,7 @@ def download_version_assets(
                     expected_size = int(round(float(model_file["sizeKB"]) * 1024))
                 expected_sha256 = _expected_hash(model_file.get("hashes"))
 
-                download_session, temporary_session, download_url = _session_for_model_download(
+                download_session, temporary_session = _session_for_model_download(
                     api, download_url
                 )
                 try:
