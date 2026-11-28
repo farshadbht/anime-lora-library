@@ -1177,6 +1177,11 @@ def run_library_maintenance(action, entry_id=None, progress_callback=None, downl
     if action not in {"check", "update"}:
         raise ValueError("Choose either a health check or an update.")
     if action == "check":
+        if progress_callback:
+            progress_callback({
+                "stage": "checking",
+                "message": "Checking every registered LoRA in the library..."
+            })
         result = maintenance.scan_library(
             LIBRARY_PATH, DOWNLOADS, SETTINGS_PATH,
             entry_id=entry_id, entry_ids=entry_ids, check_remote=True
