@@ -29,6 +29,7 @@ from franchise_catalog import (
     load_catalog, find_franchise, add_franchise, update_franchise
 )
 from download_jobs import DownloadJobManager
+from download_control import DownloadCancelled
 from library_storage import (
     configured_download_directory, canonical_library_file,
     migrate_library_index, resolve_entry_storage_path, canonical_path,
@@ -1238,6 +1239,10 @@ def run_library_maintenance(action, entry_id=None, progress_callback=None, downl
                 )
             else:
                 generate_offline_site(root)
+        except DownloadCancelled:
+            # Cancellation must escape the per-entry error handler so the job
+            # manager can mark the entire library operation as cancelled.
+            raise
         except Exception as error:
             results.append({
                 "entry_id": str(entry.get("id") or entry.get("folder") or ""),
