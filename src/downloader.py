@@ -8,6 +8,12 @@ from pathlib import Path
 from urllib.parse import urlparse, unquote
 
 import requests
+from requests.exceptions import (
+    ChunkedEncodingError,
+    ConnectionError as RequestsConnectionError,
+    RequestException,
+    Timeout as RequestsTimeout,
+)
 from tqdm import tqdm
 
 try:
@@ -17,6 +23,17 @@ except ImportError:
 
 
 CHUNK_SIZE = 256 * 1024
+
+
+def _is_retryable_request_error(error, status_code=None):
+    return (
+        status_code in {408, 425, 429, 500, 502, 503, 504}
+        or isinstance(error, (
+            RequestsConnectionError,
+            RequestsTimeout,
+            ChunkedEncodingError
+        ))
+    )
 
 
 def _safe_print(*values, sep=" ", end="\n", file=None, flush=False):
@@ -267,19 +284,12 @@ def download_file(
                                     break
                     file.flush()
     
-        except requests.RequestException as error:
+        except RequestException as error:
             if download_control:
                 download_control.raise_if_cancelled()
             response = getattr(error, "response", None)
             status_code = getattr(response, "status_code", None)
-            retryable = (
-                status_code in {408, 425, 429, 500, 502, 503, 504}
-                or isinstance(error, (
-                    requests.ConnectionError,
-                    requests.Timeout,
-                    requests.ChunkedEncodingError
-                ))
-            )
+            retryable = _is_retryable_request_error(error, status_code)
             if status_code in {401, 403}:
                 raise DownloadNetworkError(
                     f"Download authorization was rejected (HTTP {status_code}). "

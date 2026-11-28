@@ -72,20 +72,21 @@ def generate_external_model_page(entry, page_path):
     stats = metadata.get("stats") if isinstance(metadata.get("stats"), dict) else {}
     base_models = metadata.get("baseModels") or metadata.get("base_models") or []
     tags = metadata.get("tags") or []
-    details = [
-        ("Model type", metadata.get("type") or "Unknown"),
-        ("Published", metadata.get("publishedAt") or "Unknown"),
-        ("Last updated", metadata.get("updatedAt") or "Unknown"),
-        ("Base models", ", ".join(str(value) for value in base_models) if isinstance(base_models, list) else str(base_models)),
+    if not isinstance(base_models, list):
+        base_models = [base_models]
+    detail_rows = [
+        ("Type", metadata.get("type") or "Unknown"),
+        ("Published", str(metadata.get("publishedAt") or "Unknown")[:10]),
+        ("Last updated", str(metadata.get("updatedAt") or "Unknown")[:10]),
+        ("Base Model", ", ".join(str(value) for value in base_models) or "Unknown"),
         ("Downloads", stats.get("downloadCount", "Unknown")),
         ("Likes", stats.get("thumbsUpCount", stats.get("likes", "Unknown"))),
-        ("Favorites", stats.get("favoriteCount", "Unknown")),
-        ("Tags", ", ".join(str(value) for value in tags) if isinstance(tags, list) else str(tags))
+        ("Favorites", stats.get("favoriteCount", "Unknown"))
     ]
-    details_html = "".join(
-        '<div class="detail-item"><span>' + html.escape(str(label)) +
-        '</span><strong>' + html.escape(str(value)) + '</strong></div>'
-        for label, value in details if value not in (None, "")
+    details_html = '<table class="details-table"><tbody>' + "".join(
+        '<tr><th scope="row">' + html.escape(str(label)) + '</th><td>' +
+        html.escape(str(value)) + '</td></tr>'
+        for label, value in detail_rows if value not in (None, "")
     )
     trained_words = metadata.get("trainedWords") or metadata.get("trained_words") or []
     trigger_words = []
@@ -94,9 +95,16 @@ def generate_external_model_page(entry, page_path):
         if word:
             trigger_words.append(str(word))
     trigger_html = "".join(
-        '<button type="button" class="trigger-word" onclick="copyWord(this)">' +
-        html.escape(word) + '</button>' for word in trigger_words
+        '<div class="trigger-entry"><span class="trigger-value">' +
+        html.escape(word) + '</span><button type="button" onclick="copyWord(this)">Copy</button></div>'
+        for word in trigger_words
     )
+    trigger_html = (
+        '<div class="trigger-entries">' + trigger_html + '</div>' +
+        ('<button type="button" class="copy-all-trigger" onclick="copyAllWords(this)">Copy All</button>' if trigger_words else '<span class="muted">No trigger words were found.</span>')
+    )
+    detail_trigger_row = '<tr><th scope="row">Trigger Words</th><td>' + trigger_html + '</td></tr>'
+    details_html = details_html.replace('</tbody></table>', detail_trigger_row + '</tbody></table>')
 
     page = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -116,11 +124,18 @@ ul{list-style:none;padding:0;margin:0}li{display:flex;justify-content:space-betw
 li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
 .image-card img{width:100%;height:190px;object-fit:contain;background:#17171d;border-radius:6px}
  .description{white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
-.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:9px}
-.detail-item{display:flex;flex-direction:column;gap:5px;padding:10px;background:#292934;border-radius:6px;min-width:0}
-.detail-item span{color:#999;font-size:11px}.detail-item strong{font-size:12px;overflow-wrap:anywhere}
-.trigger-list{display:flex;flex-wrap:wrap;gap:8px}
-.trigger-word{background:#49316b;color:#e4caff;border:0;border-radius:7px;padding:7px 12px;cursor:pointer}
+.overview{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(340px,.85fr);gap:16px;align-items:start}
+.overview>.panel{min-width:0;height:100%}
+.description{white-space:normal;line-height:1.7;overflow-wrap:anywhere}
+.details-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
+.details-table th,.details-table td{padding:10px 8px;border-bottom:1px solid #383842;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.details-table th{width:112px;color:#999;font-weight:500}
+.trigger-entries{display:flex;flex-direction:column;gap:7px}
+.trigger-entry{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 8px;border-radius:6px;background:#292934}
+.trigger-value{min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.trigger-entry button,.copy-all-trigger{flex:0 0 auto;background:#49316b;color:#fff;border:0;border-radius:5px;padding:5px 9px;cursor:pointer;font-size:10px}
+.copy-all-trigger{margin-top:8px}
+@media(max-width:900px){.overview{grid-template-columns:1fr}}
 </style></head><body>
 <header><div class="actions"><a class="back" href="/downloads/index.html">← Back to Library</a>
 <button type="button" onclick="openFolder(this)">Open LoRA Folder</button>
@@ -128,17 +143,28 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 <button class="copy-checkpoint-button" type="button" onclick="copyCheckpointToFolder(this)" __COPY_DISABLED__>Copy Safetensors to Folder</button></div>
 <h1>__TITLE__</h1><div class="muted">Created by __CREATOR__ · Externally registered (files remain in original location)</div></header>
 <main>
-<section class="panel"><h2>Model Details</h2><div class="detail-grid">__DETAILS__</div></section>
+<section class="overview">
+<section class="panel"><h2>Model Description</h2><div class="description">__DESCRIPTION__</div></section>
+<section class="panel"><h2>Model Details</h2>__DETAILS__</section>
+</section>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
 <section class="panel"><h2>Images</h2><div class="gallery">__IMAGES__</div></section>
 <section class="panel"><h2>Trigger Words</h2><div class="trigger-list">__TRIGGERS__</div></section>
-<section class="panel"><h2>Information / Description</h2><div class="description">__DESCRIPTION__</div></section>
+
 </main>
 <script>
 async function copyWord(button){
- const value=button.textContent.trim();if(!value)return;
+ const value=button.closest(".trigger-entry")?.querySelector(".trigger-value")?.textContent?.trim()||"";
+ if(!value)return;
  try{await navigator.clipboard.writeText(value);const old=button.textContent;button.textContent="Copied";setTimeout(()=>button.textContent=old,900);}
  catch(error){alert("Could not copy this trigger word: "+error.message);}
+}
+async function copyAllWords(button){
+ const cell=button.closest("td")||button.parentElement;
+ const value=Array.from(cell.querySelectorAll(".trigger-value")).map(item=>item.textContent.trim()).join(", ");
+ if(!value)return;
+ try{await navigator.clipboard.writeText(value);const old=button.textContent;button.textContent="Copied";setTimeout(()=>button.textContent=old,900);}
+ catch(error){alert("Could not copy trigger words: "+error.message);}
 }
 async function openFolder(button){
  const old=button.textContent;button.disabled=true;button.textContent="Opening...";

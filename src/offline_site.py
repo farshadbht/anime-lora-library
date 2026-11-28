@@ -876,10 +876,10 @@ async function copyTriggerWord(button) {{
 
 async function copyTriggerWords(button) {{
 
-    const section = button.closest(".trigger-section");
+    const section = button.closest("td") || button.parentElement;
 
     const words = Array.from(
-        section.querySelectorAll(".trigger-word")
+        section.querySelectorAll(".trigger-value")
     ).map(word => word.textContent.trim());
 
     const text = words.join(", ");

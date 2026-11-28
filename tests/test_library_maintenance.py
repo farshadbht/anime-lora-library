@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import library_maintenance as maintenance
 import generate_library as library_generator
 from offline_site import generate_offline_site
+from external_model_page import generate_external_model_page
 
 
 class SafetensorsHealthTests(unittest.TestCase):
@@ -178,23 +179,67 @@ class OfflineDetailsTests(unittest.TestCase):
             (version / "VersionMetadata.json").write_text(json.dumps({
                 "id": 101, "name": "v1", "baseModel": "SD 1.5",
                 "createdAt": "2025-01-02T00:00:00Z",
-                "trainedWords": [{"word": "fixture_trigger"}],
+                "trainedWords": [{"word": "fixture_trigger"}, {"word": "second trigger phrase"}],
+                "settings": {"clipSkip": 1, "strength": 1},
                 "files": [{
                     "name": "fixture.safetensors", "sizeKB": 1024,
-                    "type": "Model", "metadata": {"format": "SafeTensor"}
+                    "type": "Model", "metadata": {"format": "SafeTensor"},
+                    "hashes": {"BLAKE3": "abc123fixturehash"}
                 }]
             }), encoding="utf-8")
 
             page_path = generate_offline_site(root)
             page = page_path.read_text(encoding="utf-8")
+            self.assertIn('class="model-overview"', page)
+            self.assertIn('class="description-panel"', page)
+            self.assertIn('class="model-details-panel"', page)
+            self.assertIn("Model Description", page)
             self.assertIn("Model Details", page)
-            self.assertIn("Version Details", page)
+            self.assertIn('class="details-table"', page)
             self.assertIn("Model Files", page)
             self.assertIn("fixture.safetensors", page)
             self.assertIn("1.00 MB", page)
+            self.assertIn("Published", page)
+            self.assertIn("Base Model", page)
+            self.assertIn("Usage Tips", page)
+            self.assertIn("BLAKE3", page)
             self.assertIn("fixture_trigger", page)
-            self.assertIn("copyTriggerWord(this)", page)
+            self.assertIn("second trigger phrase", page)
+            self.assertIn('class="copy-small" onclick="copyTriggerWord(this)"', page)
+            self.assertIn("copyTriggerWords(this)", page)
             self.assertIn("Copy All", page)
+            self.assertIn("selectedVersionDetails", page)
+
+
+class ExternalDetailsLayoutTests(unittest.TestCase):
+    def test_external_page_uses_side_by_side_description_and_details_with_copy_per_phrase(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "External LoRA"
+            root.mkdir()
+            checkpoint = root / "external.safetensors"
+            checkpoint.write_bytes(b"fixture weights")
+            metadata = {
+                "type": "LORA",
+                "publishedAt": "2025-02-03T00:00:00Z",
+                "baseModels": ["SD 1.5"],
+                "stats": {"downloadCount": 20, "thumbsUpCount": 4},
+                "trainedWords": ["first phrase", "second phrase"]
+            }
+            page_path = root / "index.html"
+            generate_external_model_page({
+                "id": "external-1", "name": "External LoRA",
+                "storage_path": str(root), "checkpoint_files": ["external.safetensors"],
+                "metadata": metadata
+            }, page_path)
+            page = page_path.read_text(encoding="utf-8")
+            self.assertIn('class="overview"', page)
+            self.assertIn('class="details-table"', page)
+            self.assertIn("Model Description", page)
+            self.assertIn("Model Details", page)
+            self.assertIn("first phrase", page)
+            self.assertIn("second phrase", page)
+            self.assertIn("copyWord(this)", page)
+            self.assertIn("copyAllWords(this)", page)
 
 
 class MainLibraryMetadataColumnsTests(unittest.TestCase):
