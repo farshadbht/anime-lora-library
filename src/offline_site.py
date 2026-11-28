@@ -532,6 +532,9 @@ select {{
 }}
 
 .image-card {{
+    display:flex;
+    flex-direction:column;
+    height:100%;
     background: #252530;
     border-radius: 10px;
     overflow: hidden;
@@ -539,12 +542,23 @@ select {{
 
 .image-card img {{
     width: 100%;
+    height:260px;
+    flex:0 0 260px;
+    object-fit:contain;
+    background:#17171d;
     display: block;
     cursor: zoom-in;
 }}
 
 .image-info {{
+    display:flex;
+    flex:1 1 auto;
+    flex-direction:column;
     padding: 14px;
+}}
+
+.image-info > details {{
+    margin-top:auto;
 }}
 
 details {{
@@ -727,7 +741,7 @@ footer {{
 
     {''.join(gallery_html)}
 
-    <section class="model-overview" data-layout-position="after-gallery" data-trigger-style="purple-v1">
+    <section class="model-overview" data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1">
         <section class="panel description-panel">
             <h2>Model Description</h2>
             <div class="description">{description}</div>
