@@ -1261,7 +1261,7 @@ def run_library_maintenance(action, entry_id=None, progress_callback=None, downl
     }
 
 
-def library_health_check():
+def library_health_check(entry_id=None):
     """Report missing folders, pages, metadata, and checkpoint references."""
     library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
     issues = []
@@ -1280,8 +1280,12 @@ def library_health_check():
             item["details"] = str(details)
         issues.append(item)
 
+    requested_entry_id = str(entry_id) if entry_id not in (None, "") else None
     for franchise in library.get("anime", []):
         for entry in franchise.get("characters", []):
+            current_entry_id = str(entry.get("id") or entry.get("folder") or "")
+            if requested_entry_id and current_entry_id != requested_entry_id:
+                continue
             checked += 1
             try:
                 root = resolve_entry_storage_path(entry, DOWNLOADS)
@@ -2378,7 +2382,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             elif route == "/comfyui-settings":
                 result = update_comfyui_lora_directory(data.get("comfyui_lora_directory", ""))
             elif route == "/library-health":
-                result = library_health_check()
+                result = library_health_check(data.get("entry_id"))
             elif route == "/library-maintenance":
                 action = data.get("action", "check")
                 job_id = DOWNLOAD_JOBS.submit(
