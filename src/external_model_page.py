@@ -154,7 +154,9 @@ button.copy-checkpoint-button:hover{background:#41988d}
 h1{margin:0 0 8px}.muted{color:#999;font-size:12px}
 ul{list-style:none;padding:0;margin:0}li{display:flex;justify-content:space-between;gap:15px;padding:12px 0;border-bottom:1px solid #383842}
 li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
-.image-card img{width:100%;height:190px;object-fit:contain;background:#17171d;border-radius:6px}
+.image-card{display:flex;flex-direction:column;height:100%;min-width:0}
+.image-card img{width:100%;height:260px;flex:0 0 260px;object-fit:contain;background:#17171d;border-radius:6px}
+.image-card{align-self:stretch}
  .description{white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
 .overview{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(340px,.85fr);gap:16px;align-items:start}
 .overview>.panel{min-width:0;height:100%}
@@ -177,7 +179,7 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 <main>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
 <section class="panel"><h2>Images</h2><div class="gallery">__IMAGES__</div></section>
-<section class="overview" data-layout-position="after-gallery" data-trigger-style="purple-v1">
+<section class="overview" data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1">
 <section class="panel"><h2>Model Description</h2><div class="description">__DESCRIPTION__</div></section>
 <section class="panel"><h2>Model Details</h2>__DETAILS__</section>
 </section>
