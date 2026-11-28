@@ -1170,7 +1170,7 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
 
 
 
-def run_library_maintenance(action, entry_id=None, entry_ids=None, progress_callback=None, download_control=None):
+def run_library_maintenance(action, entry_id=None, progress_callback=None, download_control=None, entry_ids=None):
     """Background worker for the main-page library health and repair controls."""
     action = str(action or "").strip().lower()
     if action not in {"check", "update"}:
@@ -2234,8 +2234,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             elif route == "/library-maintenance":
                 action = data.get("action", "check")
                 job_id = DOWNLOAD_JOBS.submit(
-                    run_library_maintenance, action,
-                    data.get("entry_id"), data.get("entry_ids")
+                    run_library_maintenance, action, data.get("entry_id"),
+                    entry_ids=data.get("entry_ids")
                 )
                 result = {"success": True, "job_id": job_id, "message": "Library maintenance job queued."}
             elif route == "/edit-franchise":
