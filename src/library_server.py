@@ -1323,7 +1323,6 @@ def library_health_check():
                 checkpoints = checkpoint_paths_for_entry(entry, DOWNLOADS)
                 if not checkpoints:
                     add_issue(entry, franchise, "missing_checkpoint_reference", root)
-                    continue
 
                 resolved_root = root.resolve(strict=False)
                 for checkpoint in checkpoints:
