@@ -473,12 +473,16 @@ main {{
 }}
 
 .model-overview {{
+    margin-top:14px;
     display:grid;
     grid-template-columns:minmax(0, 1.15fr) minmax(340px, .85fr);
     gap:20px;
     align-items:start;
 }}
 .model-overview > .panel {{ min-width:0; height:100%; }}
+.remove-comfyui-button {{ background:#633b49; color:#ffe5ec; border:1px solid #865064; }}
+.remove-comfyui-button:hover {{ background:#7a4658; }}
+.remove-comfyui-button:disabled {{ opacity:.55; cursor:wait; }}
 .description-panel .description {{ line-height:1.7; overflow-wrap:anywhere; }}
 .description-panel .description img {{ max-width:100%; height:auto; }}
 .details-table {{ width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px; }}
@@ -709,6 +713,8 @@ footer {{
                 onclick="openCheckpointFolder(this)">Open Safetensors Folder</button>
         <button class="copy-checkpoint-button" type="button"
                 onclick="copyCheckpointToFolder(this)">Copy Safetensors to Folder</button>
+        <button class="remove-comfyui-button" type="button"
+                onclick="removeCheckpointFromComfyUI(this)">Remove from ComfyUI</button>
     </div>
 
     <h1>{html.escape(model_name)}</h1>
@@ -882,6 +888,48 @@ async function copyCheckpointToFolder(button) {{
     }} catch (error) {{
         alert(error.message || "Could not copy the SafeTensors file.");
         button.textContent = originalText;
+    }} finally {{
+        button.disabled = false;
+    }}
+}}
+
+async function removeCheckpointFromComfyUI(button) {{
+    let destination = "";
+    try {{
+        const settingsResponse = await fetch("/app-settings");
+        const settings = await settingsResponse.json();
+        if (!settingsResponse.ok || !settings.success) {{
+            throw new Error(settings.error || "Could not read the saved ComfyUI destination.");
+        }}
+        destination = String(settings.comfyui_lora_directory || "").trim();
+        if (!destination) {{
+            alert("Set your ComfyUI LoRA folder in Settings before removing copied files.");
+            return;
+        }}
+    }} catch (error) {{
+        alert(error.message || "Could not read the saved ComfyUI destination.");
+        return;
+    }}
+    if (!confirm("Remove the checkpoint files copied for this LoRA from the configured ComfyUI folder? The original downloaded archive will not be touched.")) return;
+    const oldText = button.textContent;
+    button.disabled = true;
+    button.textContent = "Removing...";
+    try {{
+        const response = await fetch("/remove-comfyui-copy", {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{ entry_id: MODEL_ENTRY_ID, destination }})
+        }});
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.error || "Could not remove the ComfyUI copies.");
+        const removed = (result.removed || []).join(", ");
+        const missing = (result.missing || []).length
+            ? "\\nAlready missing: " + result.missing.join(", ") : "";
+        alert(result.message + (removed ? "\\nFiles: " + removed : "") + missing + "\\nDestination: " + result.destination);
+        button.textContent = "Removed!";
+    }} catch (error) {{
+        alert(error.message || "Could not remove the ComfyUI copies.");
+        button.textContent = oldText;
     }} finally {{
         button.disabled = false;
     }}
