@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import library_maintenance as maintenance
 import generate_library as library_generator
+from offline_site import generate_offline_site
 
 
 class SafetensorsHealthTests(unittest.TestCase):
@@ -155,6 +156,45 @@ class InPlaceRepairTests(unittest.TestCase):
             self.assertTrue(old_asset.is_file())
             self.assertFalse((root / "Versions" / "Renamed Version [101]").exists())
             self.assertIn("Updated description", (root / "Description" / "Description.html").read_text(encoding="utf-8"))
+
+
+class OfflineDetailsTests(unittest.TestCase):
+    def test_model_and_version_details_and_individual_trigger_copy_are_rendered(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "Fixture LoRA"
+            version = root / "Versions" / "v1 [101]"
+            version.mkdir(parents=True)
+            (root / "Metadata.json").write_text(json.dumps({
+                "id": 55, "name": "Fixture LoRA", "type": "LORA",
+                "publishedAt": "2025-01-02T00:00:00Z",
+                "updatedAt": "2026-01-02T00:00:00Z",
+                "baseModels": ["SD 1.5"],
+                "stats": {"downloadCount": 100, "thumbsUpCount": 12},
+                "creator": {"username": "fixture"}
+            }), encoding="utf-8")
+            (root / "ArchiveIndex.json").write_text(json.dumps({
+                "versions": [{"id": 101, "name": "v1"}]
+            }), encoding="utf-8")
+            (version / "VersionMetadata.json").write_text(json.dumps({
+                "id": 101, "name": "v1", "baseModel": "SD 1.5",
+                "createdAt": "2025-01-02T00:00:00Z",
+                "trainedWords": [{"word": "fixture_trigger"}],
+                "files": [{
+                    "name": "fixture.safetensors", "sizeKB": 1024,
+                    "type": "Model", "metadata": {"format": "SafeTensor"}
+                }]
+            }), encoding="utf-8")
+
+            page_path = generate_offline_site(root)
+            page = page_path.read_text(encoding="utf-8")
+            self.assertIn("Model Details", page)
+            self.assertIn("Version Details", page)
+            self.assertIn("Model Files", page)
+            self.assertIn("fixture.safetensors", page)
+            self.assertIn("1.00 MB", page)
+            self.assertIn("fixture_trigger", page)
+            self.assertIn("copyTriggerWord(this)", page)
+            self.assertIn("Copy All", page)
 
 
 class MainLibraryMetadataColumnsTests(unittest.TestCase):
