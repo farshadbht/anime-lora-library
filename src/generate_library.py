@@ -265,13 +265,7 @@ def generate():
                     <span class="downloads">{download_count:,}</span>
                     <span class="likes">{like_count:,}</span>
                     <span class="size-mb">{size_mb:,.1f}</span>
-                    <span class="entry-actions">
-                        <label class="maintenance-select" title="Select this LoRA for bulk maintenance"><input type="checkbox" class="maintenance-entry-select" value="{escape(character_key, quote=True)}" aria-label="Select {escape(character['name'], quote=True)}"></label>
-                        <button type="button" class="entry-maintenance-button" data-maintenance="check" data-entry-id="{escape(character_key, quote=True)}">Check</button>
-                        <button type="button" class="entry-maintenance-button update" data-maintenance="update" data-entry-id="{escape(character_key, quote=True)}">Repair / Update</button>
-                    </span>
                     {preview_html}
-                    <span class="entry-status" aria-live="polite"></span>
                 </div>
             """)
 
@@ -304,7 +298,6 @@ def generate():
                     <button type="button" class="column-sort" data-sort="downloads">Downloads <span class="sort-indicator"></span><i class="column-resizer" data-resize="5"></i></button>
                     <button type="button" class="column-sort" data-sort="likes">Likes <span class="sort-indicator"></span><i class="column-resizer" data-resize="6"></i></button>
                     <button type="button" class="column-sort" data-sort="size">Size (MB) <span class="sort-indicator"></span><i class="column-resizer" data-resize="7"></i></button>
-                    <span class="actions-heading">Actions <i class="column-resizer" data-resize="8"></i></span>
                 </div>
                 <div class="character-list">
                     {''.join(character_rows)}
@@ -689,19 +682,16 @@ footer {
             <div class="status" id="storage-status">Current managed download location.</div>
           </section>
           <section class="panel"><h2>Library health</h2><p class="panel-description">Check registered folders and checkpoint references. This scan never moves or deletes files.</p>
-            <button class="restore-button" id="health-check-button" type="button">Run Health Check</button><div class="status" id="health-status">No health check has been run in this session.</div>
+            <div class="health-actions"><button class="restore-button" id="health-check-button" type="button">Check Health for All</button><button class="restore-button update" id="health-repair-all-button" type="button">Repair / Update All</button></div><div class="status" id="health-status" aria-live="polite">No health check has been run in this session.</div><div id="health-issues" class="health-issues-list" aria-live="polite"></div>
           </section>
         </section>
         <section class="view-section" id="view-characters">
           <h2 class="overview-heading">Character collection</h2>
           <div class="inventory-toolbar"><input type="search" id="inventory-search" placeholder="Search characters, franchises, or folders..."><select id="inventory-franchise"><option value="">All franchises</option></select></div>
           <div class="library-maintenance" id="library-maintenance-toolbar">
-            <div><strong>LoRA health &amp; updates</strong><span>Select individual LoRAs below, or run an action across the whole library.</span></div>
-            <button type="button" id="library-check-all">Check All</button>
-            <button type="button" id="library-update-all" class="update">Update All</button>
-            <button type="button" id="library-check-selected">Check Selected</button>
-            <button type="button" id="library-update-selected" class="update">Update Selected</button>
-            <label class="maintenance-select-all"><input type="checkbox" id="maintenance-select-all"> Select all LoRAs</label>
+            <div><strong>LoRA health &amp; updates</strong><span>Run a health check or repair/update across the entire library.</span></div>
+            <button type="button" id="library-check-all">Check Health for All</button>
+            <button type="button" id="library-update-all" class="update">Repair / Update All</button>
             <div id="library-maintenance-status" aria-live="polite">No bulk maintenance has been run.</div>
           </div>
           <div class="bulk-toolbar"><span id="bulk-selection-count">0 selected</span><input id="bulk-target-franchise" type="text" placeholder="Move selected to franchise..."><select id="bulk-target-type"><option value="">Choose type if new...</option>__FRANCHISE_TYPE_OPTIONS__</select><button class="move-button" id="bulk-move-button" type="button" disabled>Move Selected</button></div>
@@ -943,12 +933,59 @@ storageButton.addEventListener("click",async()=>{
 });
 
 // Read-only library health scan
-document.getElementById("health-check-button").addEventListener("click",async event=>{
- const button=event.currentTarget,status=document.getElementById("health-status");button.disabled=true;status.textContent="Checking registered folders and files...";
- try{const response=await fetch("/library-health",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
- const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Health check failed.");
- status.textContent=result.issue_count===0?"Healthy: "+result.checked_entries+" entries checked; no missing or corrupted files found.":result.issue_count+" issue(s) found across "+result.checked_entries+" entries:\\n"+result.issues.map(item=>"["+(item.franchise||"Uncategorised")+"] "+(item.name||item.entry_id||"LoRA")+": "+item.issue+" — "+[item.path,item.details].filter(Boolean).join(" | ")).join("\\n");
- }catch(error){status.textContent="ERROR: "+error.message;}finally{button.disabled=false;}
+function healthIssueLabel(issue) {
+ return String(issue||"issue").replaceAll("_"," ").replace(/\b\w/g,letter=>letter.toUpperCase());
+}
+function renderHealthReport(result) {
+ const status=document.getElementById("health-status"),list=document.getElementById("health-issues"),issues=result.issues||[];
+ const affected=new Set(issues.map(item=>String(item.entry_id||item.name)));
+ status.textContent=issues.length===0?"Healthy: "+result.checked_entries+" LoRA(s) checked; no problems found.":issues.length+" issue(s) found across "+affected.size+" LoRA(s). Each LoRA is listed separately below.";
+ list.replaceChildren();
+ if(!issues.length){list.innerHTML='<div class="health-clean">All registered LoRAs passed the local health check.</div>';return;}
+ const grouped=new Map();
+ issues.forEach(item=>{const key=String(item.entry_id||item.name||"unknown");if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(item);});
+ grouped.forEach((items,entryId)=>{
+  const first=items[0],card=document.createElement("article");card.className="health-issue-card";
+  const heading=document.createElement("div");heading.className="health-issue-heading";
+  const title=document.createElement("strong");title.textContent=first.name||entryId;
+  const category=document.createElement("span");category.textContent=first.franchise||"Uncategorised";
+  heading.append(title,category);card.append(heading);
+  const details=document.createElement("ul");details.className="health-issue-details";
+  items.forEach(item=>{const li=document.createElement("li");li.textContent=healthIssueLabel(item.issue)+(item.path?" — "+item.path:"")+(item.details?" ("+item.details+")":"");details.append(li);});
+  card.append(details);
+  const actions=document.createElement("div");actions.className="health-issue-actions";
+  const open=document.createElement("button");open.type="button";open.textContent="Open in Library";open.dataset.healthOpen=entryId;open.dataset.franchise=first.franchise||"";
+  const check=document.createElement("button");check.type="button";check.textContent="Check Again";check.dataset.healthCheck=entryId;
+  const repair=document.createElement("button");repair.type="button";repair.className="update";repair.textContent="Repair / Update";repair.dataset.healthRepair=entryId;
+  actions.append(open,check,repair);card.append(actions);
+  const itemStatus=document.createElement("div");itemStatus.className="health-entry-status";itemStatus.setAttribute("aria-live","polite");card.append(itemStatus);
+  list.append(card);
+ });
+}
+async function runHealthCheck(button, entryId=null) {
+ const status=document.getElementById("health-status"),oldText=button?button.textContent:"";
+ if(button){button.disabled=true;button.textContent=entryId?"Checking...":"Checking all...";}
+ status.textContent=entryId?"Checking this LoRA...":"Checking registered folders and files...";
+ try{
+  const response=await fetch("/library-health",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entry_id:entryId})});
+  const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Health check failed.");
+  if(entryId){const refresh=await fetch("/library-health",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});const full=await refresh.json();if(!refresh.ok||!full.success)throw new Error(full.error||"Could not refresh the health report.");renderHealthReport(full);}
+  else renderHealthReport(result);
+ }catch(error){status.textContent="ERROR: "+error.message;}
+ finally{if(button){button.disabled=false;button.textContent=oldText;}}
+}
+document.getElementById("health-check-button").addEventListener("click",event=>runHealthCheck(event.currentTarget));
+document.getElementById("health-repair-all-button").addEventListener("click",event=>runMaintenance("update",null,event.currentTarget,document.getElementById("health-status")));
+document.getElementById("health-issues").addEventListener("click",event=>{
+ const open=event.target.closest("[data-health-open]"),check=event.target.closest("[data-health-check]"),repair=event.target.closest("[data-health-repair]");
+ if(open){
+  activateManageView("characters");
+  const section=Array.from(document.querySelectorAll(".anime-section")).find(item=>item.dataset.franchise===open.dataset.franchise);
+  const row=Array.from(document.querySelectorAll(".character-row")).find(item=>item.dataset.character===open.dataset.healthOpen);
+  if(section)section.open=true;
+  if(row){row.scrollIntoView({behavior:"smooth",block:"center"});row.classList.add("selected-character");setTimeout(()=>row.classList.remove("selected-character"),2500);}
+ }else if(check){runHealthCheck(check,check.dataset.healthCheck);}
+ else if(repair){const card=repair.closest(".health-issue-card");runMaintenance("update",repair.dataset.healthRepair,repair,card.querySelector(".health-entry-status"));}
 });
 
 // Civitai API key management. The saved key is never loaded into the browser.
@@ -1490,6 +1527,19 @@ main {{
 .library-maintenance button.update {{ background:#347e75; border-color:#347e75; color:white; }}
 .library-maintenance button:disabled {{ opacity:.5; cursor:wait; }}
 #library-maintenance-status {{ flex:1 1 100%; color:#aaa; white-space:pre-wrap; line-height:1.5; font-size:11px; }}
+.health-actions {{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}}
+.health-actions .update {{background:#347e75;border-color:#347e75;color:white}}
+.health-issues-list {{display:grid;gap:10px;margin-top:12px}}
+.health-issue-card {{padding:12px;background:#1b1b23;border:1px solid #51435f;border-radius:8px}}
+.health-issue-heading {{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}}
+.health-issue-heading strong {{color:#e4d5f5;font-size:12px}}
+.health-issue-heading span {{color:#a88acb;font-size:10px}}
+.health-issue-details {{margin:9px 0;padding-left:18px;color:#bbb;font-size:11px;line-height:1.6;overflow-wrap:anywhere}}
+.health-issue-actions {{display:flex;gap:7px;flex-wrap:wrap}}
+.health-issue-actions button {{padding:7px 10px;border:1px solid #55476a;border-radius:5px;background:#30283d;color:#e4d5f5;font-size:10px;cursor:pointer}}
+.health-issue-actions button.update {{background:#347e75;border-color:#347e75;color:white}}
+.health-entry-status {{margin-top:7px;color:#aaa;font-size:10px;white-space:pre-wrap}}
+.health-clean {{padding:12px;background:#202b28;border:1px solid #38584d;border-radius:7px;color:#a9d9c6;font-size:12px}}
 .entry-status {{ display:none; }}
 .library-stats {{
     color: #999;
@@ -1715,10 +1765,10 @@ main {{
 .column-headings,
 .character-row {{
     display: grid;
-    grid-template-columns: var(--col-one, 220px) var(--col-two, 190px) var(--col-three, 140px) var(--col-four, 110px) var(--col-five, 100px) var(--col-six, 80px) var(--col-seven, 95px) var(--col-eight, 170px);
+    grid-template-columns: var(--col-one, 220px) var(--col-two, 190px) var(--col-three, 140px) var(--col-four, 110px) var(--col-five, 100px) var(--col-six, 80px) var(--col-seven, 95px);
     gap: 5px;
     align-items: center;
-    min-width: 1200px;
+    min-width: 1050px;
 }}
 
 .column-headings {{
@@ -2491,51 +2541,11 @@ async function runMaintenance(action, entryId, button, statusElement, entryIds) 
 }}
 const globalHealthButton = document.getElementById("library-check-all");
 const globalUpdateButton = document.getElementById("library-update-all");
-const selectedHealthButton = document.getElementById("library-check-selected");
-const selectedUpdateButton = document.getElementById("library-update-selected");
 const globalMaintenanceStatus = document.getElementById("library-maintenance-status");
-const selectAllMaintenance = document.getElementById("maintenance-select-all");
-function selectedMaintenanceIds() {{
-    return Array.from(document.querySelectorAll(".maintenance-entry-select:checked"))
-        .map(input => input.value).filter(Boolean);
-}}
 if (globalHealthButton) globalHealthButton.addEventListener("click", () =>
     runMaintenance("check", null, globalHealthButton, globalMaintenanceStatus));
 if (globalUpdateButton) globalUpdateButton.addEventListener("click", () =>
     runMaintenance("update", null, globalUpdateButton, globalMaintenanceStatus));
-if (selectedHealthButton) selectedHealthButton.addEventListener("click", () => {{
-    const ids = selectedMaintenanceIds();
-    if (!ids.length) {{ globalMaintenanceStatus.textContent = "Select at least one LoRA first."; return; }}
-    runMaintenance("check", null, selectedHealthButton, globalMaintenanceStatus, ids);
-}});
-if (selectedUpdateButton) selectedUpdateButton.addEventListener("click", () => {{
-    const ids = selectedMaintenanceIds();
-    if (!ids.length) {{ globalMaintenanceStatus.textContent = "Select at least one LoRA first."; return; }}
-    runMaintenance("update", null, selectedUpdateButton, globalMaintenanceStatus, ids);
-}});
-function syncSelectAllMaintenance() {{
-    if (!selectAllMaintenance) return;
-    const inputs = Array.from(document.querySelectorAll(".maintenance-entry-select"));
-    const checked = inputs.filter(input => input.checked).length;
-    selectAllMaintenance.checked = inputs.length > 0 && checked === inputs.length;
-    selectAllMaintenance.indeterminate = checked > 0 && checked < inputs.length;
-}}
-if (selectAllMaintenance) selectAllMaintenance.addEventListener("change", () => {{
-    document.querySelectorAll(".maintenance-entry-select").forEach(input => input.checked = selectAllMaintenance.checked);
-    syncSelectAllMaintenance();
-}});
-document.querySelectorAll(".maintenance-entry-select").forEach(input =>
-    input.addEventListener("change", syncSelectAllMaintenance)
-);
-document.querySelectorAll(".entry-maintenance-button").forEach(button => {{
-    button.addEventListener("click", event => {{
-        event.preventDefault(); event.stopPropagation();
-        const row = button.closest(".character-row");
-        const status = row ? row.querySelector(".entry-status") : null;
-        if (status) status.style.display = "block";
-        runMaintenance(button.dataset.maintenance, button.dataset.entryId, button, status);
-    }});
-}});
 const libraryStateKey = "anime-lora-library-return-state";
 const columnWidthKey = "anime-lora-library-column-widths";
 let activeLibrarySort = {{ column: "", direction: "asc" }};
@@ -2575,29 +2585,29 @@ document.querySelectorAll(".column-sort").forEach(button => {{
 }});
 
 function applyColumnWidths(widths) {{
-    if (!Array.isArray(widths) || widths.length !== 8) return;
-    const minimums = [140,120,90,85,75,65,75,130];
-    const names = ["one","two","three","four","five","six","seven","eight"];
+    if (!Array.isArray(widths) || widths.length !== 7) return;
+    const minimums = [140,120,90,85,75,65,75];
+    const names = ["one","two","three","four","five","six","seven"];
     widths.forEach((value,index) => {{
-        const width = Math.max(minimums[index], Math.min(700, Number(value) || [220,190,140,110,100,80,95,170][index]));
+        const width = Math.max(minimums[index], Math.min(700, Number(value) || [220,190,140,110,100,80,95][index]));
         document.documentElement.style.setProperty("--col-" + names[index], width + "px");
     }});
 }}
-let activeColumnWidths = [220,190,140,110,100,80,95,170];
+let activeColumnWidths = [220,190,140,110,100,80,95];
 try {{
     const savedWidths = JSON.parse(localStorage.getItem(columnWidthKey) || "null");
-    if (Array.isArray(savedWidths) && savedWidths.length === 2) activeColumnWidths = [savedWidths[0],savedWidths[1],140,110,100,80,95,170];
-    else if (Array.isArray(savedWidths) && savedWidths.length === 7) activeColumnWidths = [...savedWidths,170];
-    else if (Array.isArray(savedWidths) && savedWidths.length === 8) activeColumnWidths = savedWidths;
+    if (Array.isArray(savedWidths) && savedWidths.length === 2) activeColumnWidths = [savedWidths[0],savedWidths[1],140,110,100,80,95];
+    else if (Array.isArray(savedWidths) && savedWidths.length === 8) activeColumnWidths = savedWidths.slice(0,7);
+    else if (Array.isArray(savedWidths) && savedWidths.length === 7) activeColumnWidths = savedWidths;
     applyColumnWidths(activeColumnWidths);
 }} catch (_) {{}}
 document.querySelectorAll(".column-resizer").forEach(handle => {{
     handle.addEventListener("pointerdown", event => {{
         event.preventDefault(); event.stopPropagation();
         const index = Number(handle.dataset.resize) - 1;
-        if (index < 0 || index > 7) return;
+        if (index < 0 || index > 6) return;
         const startX = event.clientX, startWidth = activeColumnWidths[index];
-        const minimums = [140,120,90,85,75,65,75,130];
+        const minimums = [140,120,90,85,75,65,75];
         const move = moveEvent => {{
             activeColumnWidths[index] = Math.max(minimums[index], Math.min(700, startWidth + moveEvent.clientX - startX));
             applyColumnWidths(activeColumnWidths);
