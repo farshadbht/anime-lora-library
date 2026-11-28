@@ -205,6 +205,10 @@ def refresh_offline_pages():
                     if ("Open Safetensors Folder" not in page_html or "openCheckpointFolder" not in page_html
                         or "copy-checkpoint-button" not in page_html
                         or "copyCheckpointToFolder" not in page_html
+                        or 'class="details-table"' not in page_html
+                        or 'class="trigger-entry"' not in page_html
+                        or "copyWord(this)" not in page_html
+                        or "copyAllWords(this)" not in page_html
                         or 'fetch("/select-destination-folder"' not in page_html
                         or 'fetch("/app-settings")' not in page_html
                         or "settings.comfyui_lora_directory" not in page_html):
@@ -228,6 +232,10 @@ def refresh_offline_pages():
                         and ('href="/downloads/index.html"' in cached_html or 'href="../index.html"' in cached_html)
                         and "open-checkpoint-button" in cached_html
                         and "copy-checkpoint-button" in cached_html
+                        and 'class="details-table"' in cached_html
+                        and 'class="trigger-entry"' in cached_html
+                        and "copyTriggerWord(this)" in cached_html
+                        and "copyTriggerWords(this)" in cached_html
                         and 'fetch("/select-destination-folder"' in cached_html
                         and 'fetch("/app-settings")' in cached_html
                         and "settings.comfyui_lora_directory" in cached_html
@@ -274,6 +282,10 @@ def refresh_offline_pages():
                     and ('href="/downloads/index.html"' in page_html or 'href="../index.html"' in page_html)
                     and "open-checkpoint-button" in page_html
                     and "copy-checkpoint-button" in page_html
+                    and 'class="details-table"' in page_html
+                    and 'class="trigger-entry"' in page_html
+                    and "copyTriggerWord(this)" in page_html
+                    and "copyTriggerWords(this)" in page_html
                     and 'fetch("/select-destination-folder"' in page_html
                 ):
                     continue
