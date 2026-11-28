@@ -53,7 +53,7 @@ body {
     display: grid;
     place-items: center;
     overflow: hidden;
-    background: #17171d;
+    background: #1b1240;
     color: #eeeef4;
     font-family: Arial, sans-serif;
 }
@@ -75,15 +75,15 @@ body {
 }
 h1 { margin: 0; font-size: 23px; letter-spacing: .2px; }
 p { margin: 10px 0 25px; color: #9995a6; font-size: 13px; }
-.track { width: 100%; height: 5px; overflow: hidden; border-radius: 8px; background: #302d39; }
+.track { width: 100%; height: 5px; overflow: hidden; border-radius: 8px; background: #34245f; }
 .track::after {
     display: block; width: 100%; height: 100%; border-radius: inherit;
-    background: linear-gradient(90deg, #68449a, #c9a7ff);
+    background: linear-gradient(90deg, #6130c8, #e6c2ff);
     content: ""; transform: scaleX(0); transform-origin: left;
     animation: loading 5s linear forwards;
 }
 @keyframes loading { to { transform: scaleX(1); } }
-#status { margin-top: 13px; color: #777382; font-size: 11px; }
+#status { margin-top: 13px; color: #c3b0ed; font-size: 11px; }
 </style>
 </head>
 <body>
