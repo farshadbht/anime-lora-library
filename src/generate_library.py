@@ -2443,7 +2443,7 @@ async function runMaintenance(action, entryId, button, statusElement, entryIds) 
         ? "Repair/update this LoRA from its Civitai source? Existing archived versions are preserved."
         : selectedIds
             ? "Repair/update " + selectedIds.length + " selected LoRA(s)? Existing archived versions are preserved."
-            : "Update all Civitai LoRAs? Existing archived versions are preserved; invalid files are replaced only after a successful download.")) return;
+            : "Repair/update all registered LoRAs that have a Civitai source? Existing archived versions are preserved; invalid files are replaced only after a successful download.")) return;
     if (button) {{ button.disabled = true; button.textContent = label + "..."; }}
     if (statusElement) statusElement.textContent = "Starting " + label.toLowerCase() + " job...";
     try {{
