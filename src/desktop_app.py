@@ -1,4 +1,5 @@
 from pathlib import Path
+import base64
 import html
 import os
 import socket
@@ -35,8 +36,11 @@ LIBRARY_URL = f"http://{HOST}:{PORT}/downloads/index.html"
 
 OWNED_SERVER = None
 
+APP_LOGO_PATH = PROJECT_ROOT / "assets" / "app_logo.png"
+APP_LOGO_DATA_URI = "data:image/png;base64," + base64.b64encode(APP_LOGO_PATH.read_bytes()).decode("ascii")
 
-SPLASH_HTML = """<!DOCTYPE html>
+
+SPLASH_HTML = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -53,7 +57,8 @@ body {
     color: #eeeef4;
     font-family: Arial, sans-serif;
 }
-.splash { width: min(440px, 84vw); text-align: center; }
+.splash { width: min(500px, 88vw); text-align: center; }
+.app-logo { display:block; width:min(100%, 420px); height:auto; max-height:310px; object-fit:contain; margin:0 auto 22px; }
 .mark {
     display: grid;
     place-items: center;
@@ -83,7 +88,7 @@ p { margin: 10px 0 25px; color: #9995a6; font-size: 13px; }
 </head>
 <body>
 <main class="splash">
-    <div class="mark">A</div>
+    <img class="app-logo" src="{APP_LOGO_DATA_URI}" alt="Anime LoRA Library">
     <h1>Anime LoRA Library</h1>
     <p>Your collection is getting ready.</p>
     <div class="track" role="progressbar" aria-label="Loading"></div>
