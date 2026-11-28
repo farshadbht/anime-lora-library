@@ -326,8 +326,9 @@ class MainLibraryMetadataColumnsTests(unittest.TestCase):
             self.assertIn('data-downloads="1234"', page)
             self.assertIn('data-likes="56"', page)
             self.assertIn('<span class="size-mb">3.0</span>', page)
-            self.assertIn("Repair / Update", page)
-            self.assertIn('data-resize="8"', page)
+            self.assertNotIn('class="entry-maintenance-button"', page)
+            self.assertNotIn('class="maintenance-entry-select"', page)
+            self.assertNotIn('data-resize="8"', page)
 
 
 if __name__ == "__main__":
