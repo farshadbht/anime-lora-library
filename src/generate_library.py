@@ -256,6 +256,7 @@ def generate():
                     <span class="likes">{like_count:,}</span>
                     <span class="size-mb">{size_mb:,.1f}</span>
                     <span class="entry-actions">
+                        <label class="maintenance-select" title="Select this LoRA for bulk maintenance"><input type="checkbox" class="maintenance-entry-select" value="{escape(character_key, quote=True)}" aria-label="Select {escape(character['name'], quote=True)}"></label>
                         <button type="button" class="entry-maintenance-button" data-maintenance="check" data-entry-id="{escape(character_key, quote=True)}">Check</button>
                         <button type="button" class="entry-maintenance-button update" data-maintenance="update" data-entry-id="{escape(character_key, quote=True)}">Repair / Update</button>
                     </span>
@@ -684,6 +685,15 @@ footer {
         <section class="view-section" id="view-characters">
           <h2 class="overview-heading">Character collection</h2>
           <div class="inventory-toolbar"><input type="search" id="inventory-search" placeholder="Search characters, franchises, or folders..."><select id="inventory-franchise"><option value="">All franchises</option></select></div>
+          <div class="library-maintenance" id="library-maintenance-toolbar">
+            <div><strong>LoRA health &amp; updates</strong><span>Select individual LoRAs below, or run an action across the whole library.</span></div>
+            <button type="button" id="library-check-all">Check All</button>
+            <button type="button" id="library-update-all" class="update">Update All</button>
+            <button type="button" id="library-check-selected">Check Selected</button>
+            <button type="button" id="library-update-selected" class="update">Update Selected</button>
+            <label class="maintenance-select-all"><input type="checkbox" id="maintenance-select-all"> Select all LoRAs</label>
+            <div id="library-maintenance-status" aria-live="polite">No bulk maintenance has been run.</div>
+          </div>
           <div class="bulk-toolbar"><span id="bulk-selection-count">0 selected</span><input id="bulk-target-franchise" type="text" placeholder="Move selected to franchise..."><select id="bulk-target-type"><option value="">Choose type if new...</option>__FRANCHISE_TYPE_OPTIONS__</select><button class="move-button" id="bulk-move-button" type="button" disabled>Move Selected</button></div>
           <div class="inventory-grid" id="inventory-grid"></div><div class="inventory-pagination" id="inventory-pagination"></div>
           <section class="panel remove-panel" style="margin-top:18px">
@@ -927,7 +937,7 @@ document.getElementById("health-check-button").addEventListener("click",async ev
  const button=event.currentTarget,status=document.getElementById("health-status");button.disabled=true;status.textContent="Checking registered folders and files...";
  try{const response=await fetch("/library-health",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
  const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Health check failed.");
- status.textContent=result.issue_count===0?"Healthy: "+result.checked_entries+" entries checked; no missing folders or checkpoint files found.":result.issue_count+" issue(s) found across "+result.checked_entries+" entries:\\n"+result.issues.map(item=>item.name+": "+item.issue+" — "+(item.path||item.details||"")).join("\\n");
+ status.textContent=result.issue_count===0?"Healthy: "+result.checked_entries+" entries checked; no missing or corrupted files found.":result.issue_count+" issue(s) found across "+result.checked_entries+" entries:\\n"+result.issues.map(item=>"["+(item.franchise||"Uncategorised")+"] "+(item.name||item.entry_id||"LoRA")+": "+item.issue+" — "+[item.path,item.details].filter(Boolean).join(" | ")).join("\\n");
  }catch(error){status.textContent="ERROR: "+error.message;}finally{button.disabled=false;}
 });
 
@@ -1765,6 +1775,9 @@ main {{
 .entry-maintenance-button {{ border:1px solid #55476a; background:#30283d; color:#d8c2f4; border-radius:5px; padding:5px 7px; font-size:10px; cursor:pointer; }}
 .entry-maintenance-button.update {{ background:#347e75; border-color:#347e75; color:white; }}
 .entry-maintenance-button:disabled {{ opacity:.5; cursor:wait; }}
+.maintenance-select {{ display:inline-flex; align-items:center; padding:0 3px; }}
+.maintenance-select input,.maintenance-select-all input {{ accent-color:#9a72d0; cursor:pointer; }}
+.maintenance-select-all {{ display:inline-flex; align-items:center; gap:6px; color:#c9b9dc; font-size:10px; }}
 .actions-heading {{ position:relative; padding-left:3px; }}
 .entry-status {{ display:none; grid-column:1 / -1; color:#aaa; font-size:10px; }}
 
@@ -2402,18 +2415,21 @@ function filterLibrary() {{
         visibleSections === 0 ? "block" : "none";
 }}
 
-async function runMaintenance(action, entryId, button, statusElement) {{
+async function runMaintenance(action, entryId, button, statusElement, entryIds) {{
     const label = action === "check" ? "Checking" : "Updating";
     const oldText = button ? button.textContent : "";
+    const selectedIds = Array.isArray(entryIds) ? entryIds : null;
     if (action === "update" && !confirm(entryId
         ? "Repair/update this LoRA from its Civitai source? Existing archived versions are preserved."
-        : "Update all Civitai LoRAs? Existing archived versions are preserved; invalid files are replaced only after a successful download.")) return;
+        : selectedIds
+            ? "Repair/update " + selectedIds.length + " selected LoRA(s)? Existing archived versions are preserved."
+            : "Update all Civitai LoRAs? Existing archived versions are preserved; invalid files are replaced only after a successful download.")) return;
     if (button) {{ button.disabled = true; button.textContent = label + "..."; }}
     if (statusElement) statusElement.textContent = "Starting " + label.toLowerCase() + " job...";
     try {{
         const response = await fetch("/library-maintenance", {{
             method: "POST", headers: {{ "Content-Type": "application/json" }},
-            body: JSON.stringify({{ action, entry_id: entryId || null }})
+            body: JSON.stringify({{ action, entry_id: entryId || null, entry_ids: selectedIds }})
         }});
         const started = await response.json();
         if (!response.ok || !started.success || !started.job_id) throw new Error(started.error || "Could not start maintenance.");
@@ -2432,9 +2448,11 @@ async function runMaintenance(action, entryId, button, statusElement) {{
         const result = job.result || {{}};
         if (action === "check") {{
             const issues = result.issues || [];
-            const lines = issues.slice(0, 12).map(item =>
+            const lines = issues.slice(0, 40).map(item =>
+                "[" + (item.franchise || "Uncategorised") + "] " +
                 (item.name || item.entry_id || "LoRA") + ": " + (item.issue || "issue") +
-                (item.details ? " — " + item.details : "")
+                (item.path ? " — " + item.path : "") +
+                (item.details ? " (" + item.details + ")" : "")
             );
             const summary = result.checked_entries + " LoRA(s) checked; " +
                 (result.healthy_entries || 0) + " healthy; " + (result.issue_count || 0) + " issue(s).";
@@ -2460,13 +2478,33 @@ async function runMaintenance(action, entryId, button, statusElement) {{
         if (button) {{ button.disabled = false; button.textContent = oldText; }}
     }}
 }}
-const globalHealthButton = document.getElementById("library-health-check");
+const globalHealthButton = document.getElementById("library-check-all");
 const globalUpdateButton = document.getElementById("library-update-all");
+const selectedHealthButton = document.getElementById("library-check-selected");
+const selectedUpdateButton = document.getElementById("library-update-selected");
 const globalMaintenanceStatus = document.getElementById("library-maintenance-status");
+const selectAllMaintenance = document.getElementById("maintenance-select-all");
+function selectedMaintenanceIds() {{
+    return Array.from(document.querySelectorAll(".maintenance-entry-select:checked"))
+        .map(input => input.value).filter(Boolean);
+}}
 if (globalHealthButton) globalHealthButton.addEventListener("click", () =>
     runMaintenance("check", null, globalHealthButton, globalMaintenanceStatus));
 if (globalUpdateButton) globalUpdateButton.addEventListener("click", () =>
     runMaintenance("update", null, globalUpdateButton, globalMaintenanceStatus));
+if (selectedHealthButton) selectedHealthButton.addEventListener("click", () => {{
+    const ids = selectedMaintenanceIds();
+    if (!ids.length) {{ globalMaintenanceStatus.textContent = "Select at least one LoRA first."; return; }}
+    runMaintenance("check", null, selectedHealthButton, globalMaintenanceStatus, ids);
+}});
+if (selectedUpdateButton) selectedUpdateButton.addEventListener("click", () => {{
+    const ids = selectedMaintenanceIds();
+    if (!ids.length) {{ globalMaintenanceStatus.textContent = "Select at least one LoRA first."; return; }}
+    runMaintenance("update", null, selectedUpdateButton, globalMaintenanceStatus, ids);
+}});
+if (selectAllMaintenance) selectAllMaintenance.addEventListener("change", () => {{
+    document.querySelectorAll(".maintenance-entry-select").forEach(input => input.checked = selectAllMaintenance.checked);
+}});
 document.querySelectorAll(".entry-maintenance-button").forEach(button => {{
     button.addEventListener("click", event => {{
         event.preventDefault(); event.stopPropagation();
