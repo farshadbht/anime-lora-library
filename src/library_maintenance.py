@@ -166,8 +166,9 @@ def scan_entry(entry, franchise, downloads, api=None, check_remote=True):
     if check_remote and model_id and api is not None:
         try:
             remote = api.get_model(model_id)
+            remote_versions = api.get_all_versions(remote)
             remote_ids = {
-                str(item.get("id")) for item in remote.get("modelVersions", [])
+                str(item.get("id")) for item in remote_versions
                 if isinstance(item, dict) and item.get("id") is not None
             }
             local_ids = set(version_by_id)
@@ -175,6 +176,43 @@ def scan_entry(entry, franchise, downloads, api=None, check_remote=True):
             if missing_versions:
                 issue("outdated_versions", root / "ArchiveIndex.json",
                       "Civitai has newer/unarchived version IDs: " + ", ".join(missing_versions))
+            for remote_version in remote_versions:
+                version_id = str(remote_version.get("id"))
+                local_record = version_by_id.get(version_id)
+                if not local_record:
+                    continue
+                relative = local_record.get("folder")
+                version_root = root / Path(relative) if relative else (
+                    root / "Versions" / f"{safe_name(local_record.get('name') or 'Version')} [{version_id}]"
+                )
+                for remote_file in remote_version.get("files") or []:
+                    if not isinstance(remote_file, dict) or not remote_file.get("name"):
+                        continue
+                    target = version_root / "Files" / Path(str(remote_file["name"])).name
+                    if not target.is_file():
+                        issue("missing_model_file", target, f"Version {version_id}; file is listed by Civitai.")
+                        continue
+                    expected_size = None
+                    try:
+                        if remote_file.get("sizeKB") is not None:
+                            expected_size = int(round(float(remote_file["sizeKB"]) * 1024))
+                        elif remote_file.get("size") is not None:
+                            expected_size = int(remote_file["size"])
+                    except (TypeError, ValueError, OverflowError):
+                        expected_size = None
+                    hashes = remote_file.get("hashes") or {}
+                    expected_hash = next((value for key, value in hashes.items()
+                                          if str(key).replace("-", "").casefold() == "sha256" and value), None) if isinstance(hashes, dict) else None
+                    if expected_size is not None and target.stat().st_size != expected_size:
+                        issue("outdated_model_file", target,
+                              f"Version {version_id}; Civitai now reports {expected_size:,} bytes.")
+                    elif expected_hash and _sha256(target).casefold() != str(expected_hash).casefold():
+                        issue("outdated_model_file", target,
+                              f"Version {version_id}; SHA-256 differs from the current Civitai file.")
+                    elif target.suffix.casefold() == ".safetensors":
+                        error = _safetensors_error(target)
+                        if error:
+                            issue("invalid_model_file", target, error)
             local_updated = (metadata or {}).get("updatedAt") if isinstance(metadata, dict) else None
             if remote.get("updatedAt") and local_updated and remote["updatedAt"] != local_updated:
                 issue("metadata_outdated", root / "Metadata.json",
