@@ -51,23 +51,42 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
 
     model_stats = model.get("stats") if isinstance(model.get("stats"), dict) else {}
     model_base = model.get("baseModels") or []
-    model_tags = model.get("tags") or []
-    model_details = [
-        ("Model type", model.get("type") or "Unknown"),
-        ("Published", model.get("publishedAt") or "Unknown"),
-        ("Last updated", model.get("updatedAt") or "Unknown"),
-        ("Base models", ", ".join(str(value) for value in model_base) if isinstance(model_base, list) else str(model_base or "Unknown")),
-        ("Downloads", model_stats.get("downloadCount", "Unknown")),
-        ("Likes", model_stats.get("thumbsUpCount", model_stats.get("likes", "Unknown"))),
-        ("Favorites", model_stats.get("favoriteCount", "Unknown")),
-        ("Tags", ", ".join(str(value) for value in model_tags) if isinstance(model_tags, list) else str(model_tags or "None"))
+    if not isinstance(model_base, list):
+        model_base = [model_base]
+    published_at = str(model.get("publishedAt") or "Unknown")
+    if published_at != "Unknown":
+        published_at = published_at[:10]
+
+    def details_row(label, value):
+        return (
+            f'<tr><th scope="row">{html.escape(str(label))}</th>'
+            f'<td>{value}</td></tr>'
+        )
+
+    model_detail_rows = [
+        details_row("Type", html.escape(str(model.get("type") or "Unknown"))),
+        details_row("Published", html.escape(published_at))
     ]
-    model_details_html = "".join(
-        f'<div class="detail-item"><span>{html.escape(str(label))}</span><strong>{html.escape(str(value))}</strong></div>'
-        for label, value in model_details if value not in (None, "")
-    )
+    stat_values = [
+        ("Downloads", model_stats.get("downloadCount", "—")),
+        ("Favorites", model_stats.get("favoriteCount", "—")),
+        ("Likes", model_stats.get("thumbsUpCount", model_stats.get("likes", "—")))
+    ]
+    stats_html = '<div class="stats-inline">' + "".join(
+        f'<span class="stat-value"><strong>{html.escape(str(value))}</strong><small>{html.escape(label)}</small></span>'
+        for label, value in stat_values
+    ) + '</div>'
+    model_detail_rows.insert(1, details_row("Stats", stats_html))
+    review_count = model_stats.get("reviewCount") or model_stats.get("ratingCount") or model_stats.get("commentCount")
+    review_rating = model_stats.get("rating") or model_stats.get("reviewRating")
+    review_text = " · ".join(
+        str(value) for value in (review_rating, f"{review_count} reviews" if review_count is not None else None)
+        if value not in (None, "")
+    ) or "Not available"
+    model_detail_rows.insert(2, details_row("Reviews", html.escape(review_text)))
 
     versions_html = []
+    initial_version_details_html = '<table class="details-table"><tbody>' + "".join(model_detail_rows) + '</tbody></table>'
     gallery_html = []
 
     for version in archive.get("versions", []):
@@ -89,26 +108,20 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
         except (OSError, UnicodeError, json.JSONDecodeError):
             version_metadata = {}
 
-        # Extract trigger words
+        # Trigger words are represented as independently copyable phrases.
         trained_words = version_metadata.get("trainedWords") or []
-
         trigger_words = []
-
-        for word in trained_words:
+        for word in trained_words if isinstance(trained_words, list) else []:
             if isinstance(word, dict):
                 word = word.get("word") or word.get("name")
-
             if word:
                 trigger_words.append(str(word))
 
-        trigger_html = "".join(
-            f'<button type="button" class="trigger-word" onclick="copyTriggerWord(this)" title="Copy {html.escape(word, quote=True)}">{html.escape(word)}</button>'
-            for word in trigger_words
-        )
         version_files = version_metadata.get("files") or read_json(version_folder / "FilesMetadata.json") if (version_folder / "FilesMetadata.json").is_file() else (version_metadata.get("files") or [])
         if not isinstance(version_files, list):
             version_files = []
         file_rows = []
+        first_hash_html = '<span class="muted">Not available</span>'
         for file_meta in version_files:
             if not isinstance(file_meta, dict):
                 continue
@@ -118,21 +131,59 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
                 try: size_kb = float(file_meta["size"]) / 1024
                 except (TypeError, ValueError): size_kb = None
             size_text = f"{float(size_kb) / 1024:.2f} MB" if size_kb is not None else "Size unavailable"
-            file_type = file_meta.get("type") or file_meta.get("metadata", {}).get("format") or "Model file"
+            file_info = file_meta.get("metadata") if isinstance(file_meta.get("metadata"), dict) else {}
+            file_type = file_meta.get("type") or file_info.get("format") or "Model file"
             file_rows.append(
                 f'<div class="file-row"><span>{html.escape(file_name)}</span><span>{html.escape(str(file_type))} · {html.escape(size_text)}</span></div>'
             )
-        version_details = [
-            ("Base model", version_metadata.get("baseModel") or "Unknown"),
-            ("Created", version_metadata.get("createdAt") or "Unknown"),
-            ("Updated", version_metadata.get("updatedAt") or "Unknown"),
-            ("Version ID", version_id)
-        ]
-        version_details_html = "".join(
-            f'<div class="detail-item"><span>{html.escape(str(label))}</span><strong>{html.escape(str(value))}</strong></div>'
-            for label, value in version_details
+            hashes = file_meta.get("hashes") if isinstance(file_meta.get("hashes"), dict) else {}
+            if first_hash_html.startswith('<span class="muted"'):
+                preferred_hash = next(
+                    ((name, value) for name in ("BLAKE3", "SHA256", "AutoV2", "CRC32")
+                     for key, value in hashes.items() if str(key).casefold() == name.casefold() and value),
+                    None
+                )
+                if preferred_hash:
+                    algorithm, hash_value = preferred_hash
+                    first_hash_html = (
+                        f'<div class="hash-value"><span><b>{html.escape(algorithm)}</b> '
+                        f'<code>{html.escape(str(hash_value))}</code></span>'
+                        f'<button type="button" class="copy-small" onclick="copyHash(this)">Copy</button></div>'
+                    )
+        file_rows_html = "".join(file_rows) if file_rows else '<span class="muted">No file manifest is available for this version.</span>'
+
+        settings = version_metadata.get("settings") if isinstance(version_metadata.get("settings"), dict) else {}
+        usage_items = []
+        for key, label in (("clipSkip", "Clip Skip"), ("strength", "Strength")):
+            value = settings.get(key, version_metadata.get(key))
+            if value is not None:
+                usage_items.append(f'<span class="usage-tip">{html.escape(label)}: {html.escape(str(value))}</span>')
+        usage_html = " ".join(usage_items) if usage_items else '<span class="muted">Not specified</span>'
+
+        trigger_entries_html = "".join(
+            f'<div class="trigger-entry"><span class="trigger-value">{html.escape(word)}</span>'
+            f'<button type="button" class="copy-small" onclick="copyTriggerWord(this)">Copy</button></div>'
+            for word in trigger_words
         )
-        file_rows_html = "".join(file_rows) if file_rows else '<div class="muted">No file manifest is available for this version.</div>'
+        trigger_html = (
+            '<div class="trigger-entries">' + trigger_entries_html + '</div>'
+            + (f'<button type="button" class="copy-all-trigger" onclick="copyTriggerWords(this)">Copy All</button>' if trigger_words else '<span class="muted">No trigger words available.</span>')
+        )
+        base_model = version_metadata.get("baseModel") or (model_base[0] if model_base else "Unknown")
+        version_rows = [
+            details_row("Base Model", html.escape(str(base_model))),
+            details_row("Usage Tips", usage_html),
+            details_row("Hash", first_hash_html),
+            details_row("Trigger Words", trigger_html),
+            details_row("Model Files", file_rows_html)
+        ]
+        version_details_table = (
+            '<table class="details-table"><tbody>' +
+            "".join(model_detail_rows + version_rows) +
+            '</tbody></table>'
+        )
+        if "Base Model" not in initial_version_details_html:
+            initial_version_details_html = version_details_table
 
         # Version selector
         versions_html.append(
@@ -252,42 +303,14 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
             </article>
             """)
 
-        # Each version gets its own gallery and trigger words
+        # Each version keeps a hidden details-table template for the selector.
         gallery_html.append(f"""
         <section class="version-content" id="version-{version_id}">
-
+            <div class="version-details-source" hidden>{version_details_table}</div>
             <h2>{html.escape(version_name)}</h2>
-            <section class="version-details">
-                <h3>Version Details</h3>
-                <div class="detail-grid">{version_details_html}</div>
-                <h4>Model Files</h4>
-                <div class="file-list">{file_rows_html}</div>
-            </section>
-
             <div class="gallery">
                 {''.join(image_cards)}
             </div>
-
-            <div class="trigger-section">
-
-                <div class="trigger-heading">
-                    <h3>Trigger Words</h3>
-
-                    <button
-                        class="copy-trigger-button"
-                        onclick="copyTriggerWords(this)"
-                        {"disabled" if not trigger_words else ""}
-                    >
-                        Copy All
-                    </button>
-                </div>
-
-                <div class="trigger-list">
-                    {trigger_html if trigger_html else '<span>No trigger words available.</span>'}
-                </div>
-
-            </div>
-
         </section>
         """)
 
@@ -437,6 +460,36 @@ main {{
     padding: 22px;
     border-radius: 10px;
     margin-bottom: 25px;
+}}
+
+.model-overview {{
+    display:grid;
+    grid-template-columns:minmax(0, 1.15fr) minmax(340px, .85fr);
+    gap:20px;
+    align-items:start;
+}}
+.model-overview > .panel {{ min-width:0; height:100%; }}
+.description-panel .description {{ line-height:1.7; overflow-wrap:anywhere; }}
+.description-panel .description img {{ max-width:100%; height:auto; }}
+.details-table {{ width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px; }}
+.details-table th,.details-table td {{ padding:10px 8px; border-bottom:1px solid #383842; text-align:left; vertical-align:top; overflow-wrap:anywhere; }}
+.details-table th {{ width:112px; color:#aaa; font-weight:500; }}
+.details-table tr:last-child th,.details-table tr:last-child td {{ border-bottom:0; }}
+.stats-inline {{ display:flex; flex-wrap:wrap; gap:8px; }}
+.stat-value {{ display:flex; flex-direction:column; gap:2px; min-width:72px; padding:6px 8px; border-radius:6px; background:#292934; }}
+.stat-value strong {{ font-size:13px; color:#eee; }}
+.stat-value small {{ color:#999; font-size:10px; }}
+.usage-tip {{ display:inline-block; padding:5px 8px; margin:0 5px 4px 0; border-radius:6px; background:#293d45; color:#9ee3e6; }}
+.hash-value {{ display:flex; align-items:flex-start; gap:8px; justify-content:space-between; }}
+.hash-value code {{ overflow-wrap:anywhere; color:#ccc; font-size:10px; }}
+.trigger-entries {{ display:flex; flex-direction:column; gap:7px; }}
+.trigger-entry {{ display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:7px 8px; border-radius:6px; background:#292934; }}
+.trigger-value {{ min-width:0; overflow-wrap:anywhere; line-height:1.5; }}
+.copy-small,.copy-all-trigger {{ flex:0 0 auto; background:#49316b; color:#fff; border:0; border-radius:5px; padding:5px 9px; cursor:pointer; font-size:10px; }}
+.copy-all-trigger {{ margin-top:8px; }}
+.version-details-source {{ display:none; }}
+@media (max-width: 900px) {{
+    .model-overview {{ grid-template-columns:1fr; }}
 }}
 
 .description {{
@@ -652,9 +705,15 @@ footer {{
 
 <main>
 
-    <section class="panel model-details-panel">
-        <h2>Model Details</h2>
-        <div class="detail-grid">{model_details_html}</div>
+    <section class="model-overview">
+        <section class="panel description-panel">
+            <h2>Model Description</h2>
+            <div class="description">{description}</div>
+        </section>
+        <aside class="panel model-details-panel">
+            <h2>Model Details</h2>
+            <div id="selectedVersionDetails">{initial_version_details_html}</div>
+        </aside>
     </section>
 
     <section class="panel">
@@ -668,16 +727,6 @@ footer {{
     </section>
 
     {''.join(gallery_html)}
-
-    <section class="panel">
-
-        <h2>Model Description</h2>
-
-        <div class="description">
-            {description}
-        </div>
-
-    </section>
 
 </main>
 
@@ -870,8 +919,13 @@ async function copyPrompt(button) {{
 }}
 
 async function copyTriggerWord(button) {{
-    const word = button.textContent.trim();
-    if (word) await copyText(word, button);
+    const value = button.closest(".trigger-entry")?.querySelector(".trigger-value")?.textContent?.trim() || "";
+    if (value) await copyText(value, button);
+}}
+
+async function copyHash(button) {{
+    const value = button.closest(".hash-value")?.querySelector("code")?.textContent?.trim() || "";
+    if (value) await copyText(value, button);
 }}
 
 async function copyTriggerWords(button) {{
@@ -900,6 +954,9 @@ function changeVersion(id) {{
 
     if (selected) {{
         selected.classList.add("active");
+        const source = selected.querySelector(".version-details-source");
+        const target = document.getElementById("selectedVersionDetails");
+        if (source && target) target.innerHTML = source.innerHTML;
     }}
 
 }}

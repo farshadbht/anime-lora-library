@@ -74,6 +74,29 @@ def generate_external_model_page(entry, page_path):
     tags = metadata.get("tags") or []
     if not isinstance(base_models, list):
         base_models = [base_models]
+    model_versions = metadata.get("modelVersions") if isinstance(metadata.get("modelVersions"), list) else []
+    latest_version = model_versions[0] if model_versions and isinstance(model_versions[0], dict) else {}
+    version_settings = latest_version.get("settings") if isinstance(latest_version.get("settings"), dict) else {}
+    usage_tips = ", ".join(
+        f"{label}: {version_settings[key]}"
+        for key, label in (("clipSkip", "Clip Skip"), ("strength", "Strength"))
+        if version_settings.get(key) is not None
+    ) or "Not specified"
+    version_files = latest_version.get("files") if isinstance(latest_version.get("files"), list) else []
+    hash_text = "Not available"
+    for model_file in version_files:
+        hashes = model_file.get("hashes") if isinstance(model_file, dict) and isinstance(model_file.get("hashes"), dict) else {}
+        for algorithm in ("BLAKE3", "SHA256", "AutoV2", "CRC32"):
+            if hashes.get(algorithm):
+                hash_text = f"{algorithm}: {hashes[algorithm]}"
+                break
+        if hash_text != "Not available":
+            break
+    review_count = stats.get("reviewCount") or stats.get("ratingCount") or stats.get("commentCount")
+    review_rating = stats.get("rating") or stats.get("reviewRating")
+    reviews = " · ".join(str(value) for value in (
+        review_rating, f"{review_count} reviews" if review_count is not None else None
+    ) if value not in (None, "")) or "Not available"
     detail_rows = [
         ("Type", metadata.get("type") or "Unknown"),
         ("Published", str(metadata.get("publishedAt") or "Unknown")[:10]),
@@ -81,7 +104,10 @@ def generate_external_model_page(entry, page_path):
         ("Base Model", ", ".join(str(value) for value in base_models) or "Unknown"),
         ("Downloads", stats.get("downloadCount", "Unknown")),
         ("Likes", stats.get("thumbsUpCount", stats.get("likes", "Unknown"))),
-        ("Favorites", stats.get("favoriteCount", "Unknown"))
+        ("Favorites", stats.get("favoriteCount", "Unknown")),
+        ("Reviews", reviews),
+        ("Usage Tips", usage_tips),
+        ("Hash", hash_text)
     ]
     details_html = '<table class="details-table"><tbody>' + "".join(
         '<tr><th scope="row">' + html.escape(str(label)) + '</th><td>' +
@@ -149,7 +175,6 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 </section>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
 <section class="panel"><h2>Images</h2><div class="gallery">__IMAGES__</div></section>
-<section class="panel"><h2>Trigger Words</h2><div class="trigger-list">__TRIGGERS__</div></section>
 
 </main>
 <script>
@@ -209,7 +234,6 @@ async function copyCheckpointToFolder(button){
         .replace("__TITLE__", html.escape(model_name))
         .replace("__CREATOR__", html.escape(str(creator_name)))
          .replace("__DETAILS__", details_html or '<span class="muted">No additional metadata is available.</span>')
-        .replace("__TRIGGERS__", trigger_html or '<span class="muted">No trigger words were found.</span>')
         .replace("__FILES__", "".join(checkpoint_cards) or "<li>No checkpoint files found.</li>")
         .replace("__IMAGES__", "".join(image_cards) or '<span class="muted">No local images found.</span>')
         .replace("__DESCRIPTION__", html.escape(description))
