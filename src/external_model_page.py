@@ -169,12 +169,12 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 <button class="copy-checkpoint-button" type="button" onclick="copyCheckpointToFolder(this)" __COPY_DISABLED__>Copy Safetensors to Folder</button></div>
 <h1>__TITLE__</h1><div class="muted">Created by __CREATOR__ · Externally registered (files remain in original location)</div></header>
 <main>
+<section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
+<section class="panel"><h2>Images</h2><div class="gallery">__IMAGES__</div></section>
 <section class="overview">
 <section class="panel"><h2>Model Description</h2><div class="description">__DESCRIPTION__</div></section>
 <section class="panel"><h2>Model Details</h2>__DETAILS__</section>
 </section>
-<section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
-<section class="panel"><h2>Images</h2><div class="gallery">__IMAGES__</div></section>
 
 </main>
 <script>
