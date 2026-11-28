@@ -53,7 +53,17 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
     model_base = model.get("baseModels") or []
     if not isinstance(model_base, list):
         model_base = [model_base]
-    published_at = str(model.get("publishedAt") or "Unknown")
+    model_versions = model.get("modelVersions") if isinstance(model.get("modelVersions"), list) else []
+    latest_version = next(
+        (item for item in model_versions if isinstance(item, dict)), {}
+    )
+    published_at = str(
+        model.get("publishedAt")
+        or model.get("createdAt")
+        or latest_version.get("publishedAt")
+        or latest_version.get("createdAt")
+        or "Unknown"
+    )
     if published_at != "Unknown":
         published_at = published_at[:10]
 
