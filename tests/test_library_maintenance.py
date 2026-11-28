@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import library_maintenance as maintenance
+import generate_library as library_generator
 
 
 class SafetensorsHealthTests(unittest.TestCase):
@@ -109,6 +110,58 @@ class InPlaceRepairTests(unittest.TestCase):
             self.assertTrue(old_asset.is_file())
             self.assertFalse((root / "Versions" / "Renamed Version [101]").exists())
             self.assertIn("Updated description", (root / "Description" / "Description.html").read_text(encoding="utf-8"))
+
+
+class MainLibraryMetadataColumnsTests(unittest.TestCase):
+    def test_columns_show_civitai_metadata_and_combined_safetensors_size(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / "downloads"
+            model = downloads / "Fixture LoRA"
+            (model / "Versions" / "v1" / "Files").mkdir(parents=True)
+            (model / "Versions" / "v2" / "Files").mkdir(parents=True)
+            (model / "index.html").write_text("<html></html>", encoding="utf-8")
+            (model / "Metadata.json").write_text(json.dumps({
+                "id": 55, "name": "Fixture LoRA",
+                "publishedAt": "2025-04-03T10:00:00Z",
+                "creator": {"username": "fixture-author"},
+                "baseModels": ["SD 1.5"],
+                "stats": {"downloadCount": 1234, "thumbsUpCount": 56}
+            }), encoding="utf-8")
+            (model / "Versions" / "v1" / "Files" / "one.safetensors").write_bytes(b"a" * (1024 * 1024))
+            (model / "Versions" / "v2" / "Files" / "two.safetensors").write_bytes(b"b" * (2 * 1024 * 1024))
+            config = root / "config" / "library.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({
+                "anime": [{
+                    "name": "Fixture Franchise",
+                    "characters": [{
+                        "id": "fixture-entry", "name": "Fixture LoRA",
+                        "folder": "Fixture LoRA"
+                    }]
+                }]
+            }), encoding="utf-8")
+            (root / "config" / "settings.json").write_text("{}", encoding="utf-8")
+
+            with (
+                patch.object(library_generator, "ROOT", downloads),
+                patch.object(library_generator, "CONFIG", config),
+                patch.object(library_generator, "PROJECT_ROOT", root),
+                patch.object(library_generator, "resolve_data_root", lambda _project: root)
+            ):
+                library_generator.generate()
+
+            page = (downloads / "index.html").read_text(encoding="utf-8")
+            self.assertIn("Published", page)
+            self.assertIn("Downloads", page)
+            self.assertIn("Likes", page)
+            self.assertIn("Size (MB)", page)
+            self.assertIn('data-published="2025-04-03"', page)
+            self.assertIn('data-downloads="1234"', page)
+            self.assertIn('data-likes="56"', page)
+            self.assertIn('<span class="size-mb">3.0</span>', page)
+            self.assertIn("Repair / Update", page)
+            self.assertIn('data-resize="8"', page)
 
 
 if __name__ == "__main__":
