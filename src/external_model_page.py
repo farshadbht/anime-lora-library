@@ -233,7 +233,7 @@ async function copyCheckpointToFolder(button){
  try{
   const response=await fetch("/copy-checkpoint",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entry_id:__ENTRY_ID__,destination:String(destination).trim()})});
   const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not copy the SafeTensors file.");
-  alert(result.message+"\\nDestination: "+result.destination);button.textContent="Copied!";
+  alert(result.message+"\\nFiles: "+(result.copied||[]).join(", ")+"\\nDestination: "+result.destination);button.textContent="Copied!";
  }catch(error){alert(error.message);button.textContent=old;}finally{button.disabled=false;}
 }
 </script></body></html>"""
