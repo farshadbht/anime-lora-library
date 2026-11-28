@@ -5,7 +5,7 @@ from pathlib import Path
 
 from api import CivitaiAPI
 from library_storage import resolve_entry_storage_path
-from organizer import safe_name
+from organizer import safe_name, save_description
 from downloader import download_version_assets
 
 
@@ -200,7 +200,15 @@ def scan_library(library_path, downloads, settings_path, entry_id=None, check_re
             key = str(entry.get("id") or entry.get("folder") or "")
             if entry_id is not None and key != str(entry_id):
                 continue
-            results.append(scan_entry(entry, franchise, downloads, api, check_remote))
+            try:
+                results.append(scan_entry(entry, franchise, downloads, api, check_remote))
+            except Exception as error:
+                results.append({
+                    "entry_id": key, "name": entry.get("name") or entry.get("folder"),
+                    "franchise": franchise.get("name"), "path": "",
+                    "status": "needs_attention",
+                    "issues": [{"issue": "scan_failed", "details": str(error)}]
+                })
     issues = [
         {"entry_id": item["entry_id"], "name": item["name"],
          "franchise": item["franchise"], **problem}
@@ -250,7 +258,14 @@ def update_entry(entry, franchise, downloads, settings, progress_callback=None, 
         existing_record = records.get(str(version_id), {})
         existing_folder = existing_record.get("folder") if isinstance(existing_record, dict) else None
         version_folder_name = f"{safe_name(version.get('name') or 'Version')} [{version_id}]"
-        version_folder = root / Path(existing_folder) if existing_folder else root / "Versions" / version_folder_name
+        version_folder = root / "Versions" / version_folder_name
+        if isinstance(existing_folder, str) and existing_folder.strip():
+            candidate = (root / Path(existing_folder)).resolve(strict=False)
+            try:
+                candidate.relative_to(root.resolve(strict=False))
+                version_folder = candidate
+            except ValueError:
+                pass
         version_folder.mkdir(parents=True, exist_ok=True)
         version_folder_name = version_folder.name
         files_folder = version_folder / "Files"
@@ -267,7 +282,7 @@ def update_entry(entry, franchise, downloads, settings, progress_callback=None, 
         description = version.get("description") or ""
         description_dir = version_folder / "Description"
         description_dir.mkdir(parents=True, exist_ok=True)
-        (description_dir / "Description.txt").write_text(str(description), encoding="utf-8")
+        save_description(description_dir, str(description))
         words = version.get("trainedWords") or []
         (version_folder / "TriggerWords.txt").write_text(
             "\n".join(str(item.get("word") or item.get("name") or "") if isinstance(item, dict) else str(item)
@@ -303,7 +318,7 @@ def update_entry(entry, franchise, downloads, settings, progress_callback=None, 
     })
     description_dir = root / "Description"
     description_dir.mkdir(parents=True, exist_ok=True)
-    (description_dir / "Description.txt").write_text(str(model.get("description") or ""), encoding="utf-8")
+    save_description(description_dir, str(model.get("description") or ""))
     merged_records = sorted(records.values(), key=lambda item: (
         str(item.get("createdAt") or ""), str(item.get("id") or "")
     ))
