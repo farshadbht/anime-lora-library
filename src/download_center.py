@@ -47,7 +47,7 @@ button.danger{background:#442d32;border-color:#70464d;color:#f0c5c5}
 <header>
 <a href="/downloads/index.html">← Back to Library</a>
 <h1>Download Center</h1>
-<p>Monitor and control downloads from individual LoRA pages and bookmark imports. Downloads continue in the background while you browse the library.</p>
+<p>Monitor and control downloads, library-wide health checks, and repair/update jobs. They continue in the background while you browse the library.</p>
 </header>
 <main>
 <div class="toolbar">
@@ -98,7 +98,7 @@ function renderJob(job){
  const head=document.createElement('div');head.className='job-head';
  const titleWrap=document.createElement('div');
  const title=document.createElement('div');title.className='job-title';
- title.textContent=(job.model_name||(job.result&&job.result.model)||'LoRA download')+' · '+(job.stage||job.status||'');
+ title.textContent=(job.model_name||(job.result&&job.result.model)||(['checking','updating'].includes(job.stage)?'Library maintenance':'LoRA download'))+' · '+(job.stage||job.status||'');
  const id=document.createElement('div');id.className='job-id';id.textContent='Job '+job.job_id;
  titleWrap.append(title,id);
  const badge=document.createElement('span');badge.className='status '+job.status;badge.textContent=(job.status||'unknown').replaceAll('_',' ');
