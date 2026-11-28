@@ -2549,10 +2549,10 @@ async function runMaintenance(action, entryId, button, statusElement, entryIds) 
         if (button) {{ button.disabled = false; button.textContent = oldText; }}
     }}
 }}
-document.querySelectorAll(".anime-section").forEach(section => {
+document.querySelectorAll(".anime-section").forEach(section => {{
     const toolbar = section.querySelector(".category-maintenance-toolbar");
     if (!toolbar) return;
-    toolbar.addEventListener("click", event => {
+    toolbar.addEventListener("click", event => {{
         const button = event.target.closest("[data-category-maintenance]");
         if (!button) return;
         event.preventDefault();
@@ -2560,13 +2560,13 @@ document.querySelectorAll(".anime-section").forEach(section => {
         const entryIds = Array.from(section.querySelectorAll(".character-row"))
             .map(row => row.dataset.character).filter(Boolean);
         const status = toolbar.querySelector(".category-maintenance-status");
-        if (!entryIds.length) {
+        if (!entryIds.length) {{
             status.textContent = "No LoRAs are available in this category.";
             return;
-        }
+        }}
         runMaintenance(button.dataset.categoryMaintenance, null, button, status, entryIds);
-    });
-});
+    }});
+}});
 const libraryStateKey = "anime-lora-library-return-state";
 const columnWidthKey = "anime-lora-library-column-widths";
 let activeLibrarySort = {{ column: "", direction: "asc" }};
