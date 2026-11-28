@@ -1195,7 +1195,7 @@ def run_library_maintenance(action, entry_id=None, progress_callback=None, downl
         requested_ids.add(str(entry_id))
     for franchise in library.get("anime", []):
         for entry in franchise.get("characters", []):
-            key = str(entry.get("id") or entry.get("folder") or "")
+            key = str(entry.get("id") or entry.get("folder") or entry.get("name") or "")
             if not requested_ids or key in requested_ids:
                 selected.append((entry, franchise))
     if requested_ids and len(selected) != len(requested_ids):
@@ -1283,7 +1283,7 @@ def library_health_check(entry_id=None):
     requested_entry_id = str(entry_id) if entry_id not in (None, "") else None
     for franchise in library.get("anime", []):
         for entry in franchise.get("characters", []):
-            current_entry_id = str(entry.get("id") or entry.get("folder") or "")
+            current_entry_id = str(entry.get("id") or entry.get("folder") or entry.get("name") or "")
             if requested_entry_id and current_entry_id != requested_entry_id:
                 continue
             checked += 1
