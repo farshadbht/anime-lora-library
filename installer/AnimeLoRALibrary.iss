@@ -18,6 +18,7 @@ OutputBaseFilename=AnimeLoRALibrarySetup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\assets\app_icon.ico
 CloseApplications=yes
 ; Intentionally no UninstallDelete entries:
 ; config, downloads, and logs are preserved when the application is uninstalled.
