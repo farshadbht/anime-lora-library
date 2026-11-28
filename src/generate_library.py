@@ -686,8 +686,8 @@ footer {
             <div class="storage-row"><input id="download-directory" type="text" value="__DOWNLOAD_DIRECTORY__" placeholder="C:\\Models\\AnimeLoRA"><button class="restore-button" id="browse-storage-button" type="button">Browse</button><button class="restore-button" id="save-storage-button" type="button">Save Location</button></div>
             <div class="status" id="storage-status">Current managed download location.</div>
           </section>
-          <section class="panel"><h2>Library health</h2><p class="panel-description">Check registered folders and checkpoint references. This scan never moves or deletes files.</p>
-            <div class="health-actions"><button class="restore-button" id="health-check-button" type="button">Check Health for All</button><button class="restore-button update" id="health-repair-all-button" type="button">Repair / Update All</button></div><div class="status" id="health-status" aria-live="polite">No health check has been run in this session.</div><div id="health-issues" class="health-issues-list" aria-live="polite"></div>
+          <section class="panel"><h2>Library health</h2><p class="panel-description">Check or repair every LoRA registered in the library. These actions apply to the entire library and do not require selecting individual entries.</p>
+            <div class="health-actions"><button class="restore-button" id="health-check-button" type="button">Check Health for All</button><button class="restore-button update" id="health-repair-all-button" type="button">Repair / Update All</button></div><div class="status" id="health-status" aria-live="polite">No library-wide operation has been run in this session.</div>
           </section>
         </section>
         <section class="view-section" id="view-characters">
@@ -931,61 +931,11 @@ storageButton.addEventListener("click",async()=>{
  }catch(error){storageStatus.textContent="ERROR: "+error.message;}finally{storageButton.disabled=false;}
 });
 
-// Read-only library health scan
-function healthIssueLabel(issue) {{
- return String(issue||"issue").replaceAll("_"," ").split(" ").map(word=>word.charAt(0).toUpperCase()+word.slice(1)).join(" ");
-}}
-function renderHealthReport(result) {{
- const status=document.getElementById("health-status"),list=document.getElementById("health-issues"),issues=result.issues||[];
- const affected=new Set(issues.map(item=>String(item.entry_id||item.name)));
- status.textContent=issues.length===0?"Healthy: "+result.checked_entries+" LoRA(s) checked; no problems found.":issues.length+" issue(s) found across "+affected.size+" LoRA(s). Each LoRA is listed separately below.";
- list.replaceChildren();
- if(!issues.length){{list.innerHTML='<div class="health-clean">All registered LoRAs passed the local health check.</div>';return;}}
- const grouped=new Map();
- issues.forEach(item=>{{const key=String(item.entry_id||item.name||"unknown");if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(item);}});
- grouped.forEach((items,entryId)=>{{
-  const first=items[0],card=document.createElement("article");card.className="health-issue-card";
-  const heading=document.createElement("div");heading.className="health-issue-heading";
-  const title=document.createElement("strong");title.textContent=first.name||entryId;
-  const category=document.createElement("span");category.textContent=first.franchise||"Uncategorised";
-  heading.append(title,category);card.append(heading);
-  const details=document.createElement("ul");details.className="health-issue-details";
-  items.forEach(item=>{{const li=document.createElement("li");li.textContent=healthIssueLabel(item.issue)+(item.path?" — "+item.path:"")+(item.details?" ("+item.details+")":"");details.append(li);}});
-  card.append(details);
-  const actions=document.createElement("div");actions.className="health-issue-actions";
-  const open=document.createElement("button");open.type="button";open.textContent="Open in Library";open.dataset.healthOpen=entryId;open.dataset.franchise=first.franchise||"";
-  const check=document.createElement("button");check.type="button";check.textContent="Check Again";check.dataset.healthCheck=entryId;
-  const repair=document.createElement("button");repair.type="button";repair.className="update";repair.textContent="Repair / Update";repair.dataset.healthRepair=entryId;
-  actions.append(open,check,repair);card.append(actions);
-  const itemStatus=document.createElement("div");itemStatus.className="health-entry-status";itemStatus.setAttribute("aria-live","polite");card.append(itemStatus);
-  list.append(card);
- }});
-}}
-async function runHealthCheck(button, entryId=null) {{
- const status=document.getElementById("health-status"),oldText=button?button.textContent:"";
- if(button){{button.disabled=true;button.textContent=entryId?"Checking...":"Checking all...";}}
- status.textContent=entryId?"Checking this LoRA...":"Checking registered folders and files...";
- try{{
-  const response=await fetch("/library-health",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{entry_id:entryId}})}});
-  const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Health check failed.");
-  if(entryId){{const refresh=await fetch("/library-health",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{}})}});const full=await refresh.json();if(!refresh.ok||!full.success)throw new Error(full.error||"Could not refresh the health report.");renderHealthReport(full);}}
-  else renderHealthReport(result);
- }}catch(error){{status.textContent="ERROR: "+error.message;}}
- finally{{if(button){{button.disabled=false;button.textContent=oldText;}}}}
-}}
-document.getElementById("health-check-button").addEventListener("click",event=>runHealthCheck(event.currentTarget));
-document.getElementById("health-repair-all-button").addEventListener("click",event=>runMaintenance("update",null,event.currentTarget,document.getElementById("health-status")));
-document.getElementById("health-issues").addEventListener("click",event=>{{
- const open=event.target.closest("[data-health-open]"),check=event.target.closest("[data-health-check]"),repair=event.target.closest("[data-health-repair]");
- if(open){{
-  activateManageView("characters");
-  const section=Array.from(document.querySelectorAll(".anime-section")).find(item=>item.dataset.franchise===open.dataset.franchise);
-  const row=Array.from(document.querySelectorAll(".character-row")).find(item=>item.dataset.character===open.dataset.healthOpen);
-  if(section)section.open=true;
-  if(row){{row.scrollIntoView({{behavior:"smooth",block:"center"}});row.classList.add("selected-character");setTimeout(()=>row.classList.remove("selected-character"),2500);}}
- }}else if(check){{runHealthCheck(check,check.dataset.healthCheck);}}
- else if(repair){{const card=repair.closest(".health-issue-card");runMaintenance("update",repair.dataset.healthRepair,repair,card.querySelector(".health-entry-status"));}}
-}});
+// Settings health actions use the same all-entry maintenance pipeline as category actions.
+document.getElementById("health-check-button").addEventListener("click",event=>
+ runMaintenance("check",null,event.currentTarget,document.getElementById("health-status")));
+document.getElementById("health-repair-all-button").addEventListener("click",event=>
+ runMaintenance("update",null,event.currentTarget,document.getElementById("health-status")));
 
 // Civitai API key management. The saved key is never loaded into the browser.
 const apiKeyInput=document.getElementById("api-key-input");
