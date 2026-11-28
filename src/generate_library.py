@@ -1441,6 +1441,15 @@ main {{
 @media(max-width:1000px) {{.civitai-result {{grid-template-columns:minmax(0,360px) minmax(0,1fr)}}.civitai-result-previews img {{height:170px}}.civitai-result-actions {{grid-column:2;flex-direction:row;flex-wrap:wrap;align-items:center}}.civitai-result-downloads {{width:100%;text-align:left}}}}
 @media(max-width:760px) {{.civitai-result {{grid-template-columns:minmax(0,1fr)}}.civitai-result-previews img {{height:180px}}.civitai-result-actions {{grid-column:1;flex-direction:row;flex-wrap:wrap;align-items:center}}}}
 @media(max-width:520px) {{.online-search-controls {{grid-template-columns:1fr}}.civitai-result {{gap:10px}}.civitai-result-previews {{gap:4px}}.civitai-result-previews img {{height:135px}}.civitai-result-actions {{grid-column:1;flex-direction:row;flex-wrap:wrap}}.civitai-result-downloads {{width:auto;margin:0 auto 0 0;text-align:left}}.civitai-result-action {{flex:1 1 130px}}}}
+.library-maintenance {{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 14px; margin:0 0 14px; background:#22222b; border:1px solid #383842; border-radius:7px; }}
+.library-maintenance div:first-child {{ flex:1 1 260px; display:flex; flex-direction:column; gap:4px; }}
+.library-maintenance strong {{ color:#d8c2f4; font-size:12px; }}
+.library-maintenance span {{ color:#999; font-size:10px; }}
+.library-maintenance button {{ border:1px solid #55476a; border-radius:5px; padding:8px 11px; background:#30283d; color:#e4d5f5; font-size:11px; cursor:pointer; }}
+.library-maintenance button.update {{ background:#347e75; border-color:#347e75; color:white; }}
+.library-maintenance button:disabled {{ opacity:.5; cursor:wait; }}
+#library-maintenance-status {{ flex:1 1 100%; color:#aaa; white-space:pre-wrap; line-height:1.5; font-size:11px; }}
+.entry-status {{ display:none; }}
 .library-stats {{
     color: #999;
     font-size: 11px;
@@ -2381,6 +2390,80 @@ function filterLibrary() {{
         visibleSections === 0 ? "block" : "none";
 }}
 
+async function runMaintenance(action, entryId, button, statusElement) {{
+    const label = action === "check" ? "Checking" : "Updating";
+    const oldText = button ? button.textContent : "";
+    if (action === "update" && !confirm(entryId
+        ? "Repair/update this LoRA from its Civitai source? Existing archived versions are preserved."
+        : "Update all Civitai LoRAs? Existing archived versions are preserved; invalid files are replaced only after a successful download.")) return;
+    if (button) {{ button.disabled = true; button.textContent = label + "..."; }}
+    if (statusElement) statusElement.textContent = "Starting " + label.toLowerCase() + " job...";
+    try {{
+        const response = await fetch("/library-maintenance", {{
+            method: "POST", headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{ action, entry_id: entryId || null }})
+        }});
+        const started = await response.json();
+        if (!response.ok || !started.success || !started.job_id) throw new Error(started.error || "Could not start maintenance.");
+        let job = null;
+        for (let attempt = 0; attempt < 180; attempt++) {{
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            const poll = await fetch("/download-status?job_id=" + encodeURIComponent(started.job_id));
+            const payload = await poll.json();
+            if (!poll.ok || !payload.success) throw new Error(payload.error || "Could not read maintenance status.");
+            job = payload.job;
+            if (statusElement) statusElement.textContent = job.message || "Working...";
+            if (["completed","completed_with_errors","failed","cancelled"].includes(job.status)) break;
+        }}
+        if (!job || !["completed","completed_with_errors","failed","cancelled"].includes(job.status)) throw new Error("The maintenance job is taking longer than expected. Check the Downloads page for its status.");
+        if (job.status === "failed") throw new Error(job.error || "Maintenance failed.");
+        const result = job.result || {{}};
+        if (action === "check") {{
+            const issues = result.issues || [];
+            const lines = issues.slice(0, 12).map(item =>
+                (item.name || item.entry_id || "LoRA") + ": " + (item.issue || "issue") +
+                (item.details ? " — " + item.details : "")
+            );
+            const summary = result.checked_entries + " LoRA(s) checked; " +
+                (result.healthy_entries || 0) + " healthy; " + (result.issue_count || 0) + " issue(s).";
+            if (statusElement) statusElement.textContent = summary +
+                (lines.length ? "\\n" + lines.join("\\n") : " No issues found.") +
+                (issues.length > lines.length ? "\\n...and " + (issues.length-lines.length) + " more." : "");
+        }} else {{
+            const results = result.results || [];
+            const failed = results.filter(item => !item.success);
+            const summary = (result.updated_entries || 0) + " updated; " +
+                (result.failed_entries || 0) + " failed.";
+            const details = failed.slice(0, 8).map(item =>
+                (item.name || item.entry_id || "LoRA") + ": " + (item.error || (item.errors || []).join("; "))
+            );
+            if (statusElement) statusElement.textContent = summary + (details.length ? "\\n" + details.join("\\n") : "");
+        }}
+        if (entryId && statusElement) statusElement.style.display = "block";
+        if (action === "update" && result.updated_entries) setTimeout(() => window.location.reload(), 1800);
+    }} catch (error) {{
+        if (statusElement) statusElement.textContent = "ERROR: " + error.message;
+        else alert(error.message);
+    }} finally {{
+        if (button) {{ button.disabled = false; button.textContent = oldText; }}
+    }}
+}}
+const globalHealthButton = document.getElementById("library-health-check");
+const globalUpdateButton = document.getElementById("library-update-all");
+const globalMaintenanceStatus = document.getElementById("library-maintenance-status");
+if (globalHealthButton) globalHealthButton.addEventListener("click", () =>
+    runMaintenance("check", null, globalHealthButton, globalMaintenanceStatus));
+if (globalUpdateButton) globalUpdateButton.addEventListener("click", () =>
+    runMaintenance("update", null, globalUpdateButton, globalMaintenanceStatus));
+document.querySelectorAll(".entry-maintenance-button").forEach(button => {{
+    button.addEventListener("click", event => {{
+        event.preventDefault(); event.stopPropagation();
+        const row = button.closest(".character-row");
+        const status = row ? row.querySelector(".entry-status") : null;
+        if (status) status.style.display = "block";
+        runMaintenance(button.dataset.maintenance, button.dataset.entryId, button, status);
+    }});
+}});
 const libraryStateKey = "anime-lora-library-return-state";
 const columnWidthKey = "anime-lora-library-column-widths";
 let activeLibrarySort = {{ column: "", direction: "asc" }};

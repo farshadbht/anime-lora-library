@@ -69,6 +69,35 @@ def generate_external_model_page(entry, page_path):
     if not isinstance(description, str):
         description = json.dumps(description, ensure_ascii=False, indent=2)
 
+    stats = metadata.get("stats") if isinstance(metadata.get("stats"), dict) else {}
+    base_models = metadata.get("baseModels") or metadata.get("base_models") or []
+    tags = metadata.get("tags") or []
+    details = [
+        ("Model type", metadata.get("type") or "Unknown"),
+        ("Published", metadata.get("publishedAt") or "Unknown"),
+        ("Last updated", metadata.get("updatedAt") or "Unknown"),
+        ("Base models", ", ".join(str(value) for value in base_models) if isinstance(base_models, list) else str(base_models)),
+        ("Downloads", stats.get("downloadCount", "Unknown")),
+        ("Likes", stats.get("thumbsUpCount", stats.get("likes", "Unknown"))),
+        ("Favorites", stats.get("favoriteCount", "Unknown")),
+        ("Tags", ", ".join(str(value) for value in tags) if isinstance(tags, list) else str(tags))
+    ]
+    details_html = "".join(
+        '<div class="detail-item"><span>' + html.escape(str(label)) +
+        '</span><strong>' + html.escape(str(value)) + '</strong></div>'
+        for label, value in details if value not in (None, "")
+    )
+    trained_words = metadata.get("trainedWords") or metadata.get("trained_words") or []
+    trigger_words = []
+    for item in trained_words if isinstance(trained_words, list) else []:
+        word = item.get("word") or item.get("name") if isinstance(item, dict) else item
+        if word:
+            trigger_words.append(str(word))
+    trigger_html = "".join(
+        '<button type="button" class="trigger-word" onclick="copyWord(this)">' +
+        html.escape(word) + '</button>' for word in trigger_words
+    )
+
     page = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -86,7 +115,12 @@ h1{margin:0 0 8px}.muted{color:#999;font-size:12px}
 ul{list-style:none;padding:0;margin:0}li{display:flex;justify-content:space-between;gap:15px;padding:12px 0;border-bottom:1px solid #383842}
 li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
 .image-card img{width:100%;height:190px;object-fit:contain;background:#17171d;border-radius:6px}
-.description{white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
+ .description{white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:9px}
+.detail-item{display:flex;flex-direction:column;gap:5px;padding:10px;background:#292934;border-radius:6px;min-width:0}
+.detail-item span{color:#999;font-size:11px}.detail-item strong{font-size:12px;overflow-wrap:anywhere}
+.trigger-list{display:flex;flex-wrap:wrap;gap:8px}
+.trigger-word{background:#49316b;color:#e4caff;border:0;border-radius:7px;padding:7px 12px;cursor:pointer}
 </style></head><body>
 <header><div class="actions"><a class="back" href="/downloads/index.html">← Back to Library</a>
 <button type="button" onclick="openFolder(this)">Open LoRA Folder</button>
@@ -94,11 +128,18 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 <button class="copy-checkpoint-button" type="button" onclick="copyCheckpointToFolder(this)" __COPY_DISABLED__>Copy Safetensors to Folder</button></div>
 <h1>__TITLE__</h1><div class="muted">Created by __CREATOR__ · Externally registered (files remain in original location)</div></header>
 <main>
+<section class="panel"><h2>Model Details</h2><div class="detail-grid">__DETAILS__</div></section>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
 <section class="panel"><h2>Images</h2><div class="gallery">__IMAGES__</div></section>
-<section class="panel"><h2>Information</h2><div class="description">__DESCRIPTION__</div></section>
+<section class="panel"><h2>Trigger Words</h2><div class="trigger-list">__TRIGGERS__</div></section>
+<section class="panel"><h2>Information / Description</h2><div class="description">__DESCRIPTION__</div></section>
 </main>
 <script>
+async function copyWord(button){
+ const value=button.textContent.trim();if(!value)return;
+ try{await navigator.clipboard.writeText(value);const old=button.textContent;button.textContent="Copied";setTimeout(()=>button.textContent=old,900);}
+ catch(error){alert("Could not copy this trigger word: "+error.message);}
+}
 async function openFolder(button){
  const old=button.textContent;button.disabled=true;button.textContent="Opening...";
  try{const response=await fetch("/open-folder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entry_id:__ENTRY_ID__})});
@@ -141,6 +182,8 @@ async function copyCheckpointToFolder(button){
         .replace("__COPY_DISABLED__", "" if safetensors_found else "disabled")
         .replace("__TITLE__", html.escape(model_name))
         .replace("__CREATOR__", html.escape(str(creator_name)))
+         .replace("__DETAILS__", details_html or '<span class="muted">No additional metadata is available.</span>')
+        .replace("__TRIGGERS__", trigger_html or '<span class="muted">No trigger words were found.</span>')
         .replace("__FILES__", "".join(checkpoint_cards) or "<li>No checkpoint files found.</li>")
         .replace("__IMAGES__", "".join(image_cards) or '<span class="muted">No local images found.</span>')
         .replace("__DESCRIPTION__", html.escape(description))

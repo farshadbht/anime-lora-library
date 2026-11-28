@@ -49,6 +49,24 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
     except (OSError, UnicodeError):
         description = "<p>Description could not be read.</p>"
 
+    model_stats = model.get("stats") if isinstance(model.get("stats"), dict) else {}
+    model_base = model.get("baseModels") or []
+    model_tags = model.get("tags") or []
+    model_details = [
+        ("Model type", model.get("type") or "Unknown"),
+        ("Published", model.get("publishedAt") or "Unknown"),
+        ("Last updated", model.get("updatedAt") or "Unknown"),
+        ("Base models", ", ".join(str(value) for value in model_base) if isinstance(model_base, list) else str(model_base or "Unknown")),
+        ("Downloads", model_stats.get("downloadCount", "Unknown")),
+        ("Likes", model_stats.get("thumbsUpCount", model_stats.get("likes", "Unknown"))),
+        ("Favorites", model_stats.get("favoriteCount", "Unknown")),
+        ("Tags", ", ".join(str(value) for value in model_tags) if isinstance(model_tags, list) else str(model_tags or "None"))
+    ]
+    model_details_html = "".join(
+        f'<div class="detail-item"><span>{html.escape(str(label))}</span><strong>{html.escape(str(value))}</strong></div>'
+        for label, value in model_details if value not in (None, "")
+    )
+
     versions_html = []
     gallery_html = []
 
@@ -84,9 +102,37 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
                 trigger_words.append(str(word))
 
         trigger_html = "".join(
-            f'<span class="trigger-word">{html.escape(word)}</span>'
+            f'<button type="button" class="trigger-word" onclick="copyTriggerWord(this)" title="Copy {html.escape(word, quote=True)}">{html.escape(word)}</button>'
             for word in trigger_words
         )
+        version_files = version_metadata.get("files") or read_json(version_folder / "FilesMetadata.json") if (version_folder / "FilesMetadata.json").is_file() else (version_metadata.get("files") or [])
+        if not isinstance(version_files, list):
+            version_files = []
+        file_rows = []
+        for file_meta in version_files:
+            if not isinstance(file_meta, dict):
+                continue
+            file_name = str(file_meta.get("name") or "Unnamed file")
+            size_kb = file_meta.get("sizeKB")
+            if size_kb is None and file_meta.get("size") is not None:
+                try: size_kb = float(file_meta["size"]) / 1024
+                except (TypeError, ValueError): size_kb = None
+            size_text = f"{float(size_kb) / 1024:.2f} MB" if size_kb is not None else "Size unavailable"
+            file_type = file_meta.get("type") or file_meta.get("metadata", {}).get("format") or "Model file"
+            file_rows.append(
+                f'<div class="file-row"><span>{html.escape(file_name)}</span><span>{html.escape(str(file_type))} · {html.escape(size_text)}</span></div>'
+            )
+        version_details = [
+            ("Base model", version_metadata.get("baseModel") or "Unknown"),
+            ("Created", version_metadata.get("createdAt") or "Unknown"),
+            ("Updated", version_metadata.get("updatedAt") or "Unknown"),
+            ("Version ID", version_id)
+        ]
+        version_details_html = "".join(
+            f'<div class="detail-item"><span>{html.escape(str(label))}</span><strong>{html.escape(str(value))}</strong></div>'
+            for label, value in version_details
+        )
+        file_rows_html = "".join(file_rows) if file_rows else '<div class="muted">No file manifest is available for this version.</div>'
 
         # Version selector
         versions_html.append(
@@ -211,6 +257,12 @@ def generate_offline_site(model_folder, entry_id=None, output_path=None, asset_u
         <section class="version-content" id="version-{version_id}">
 
             <h2>{html.escape(version_name)}</h2>
+            <section class="version-details">
+                <h3>Version Details</h3>
+                <div class="detail-grid">{version_details_html}</div>
+                <h4>Model Files</h4>
+                <div class="file-list">{file_rows_html}</div>
+            </section>
 
             <div class="gallery">
                 {''.join(image_cards)}
@@ -455,6 +507,16 @@ pre {{
     font-size: 12px;
 }}
 
+ .version-details {{ background:#1d1d26; border:1px solid #383842; border-radius:8px; padding:15px; margin:14px 0 18px; }}
+.version-details h3 {{ margin:0 0 12px; color:#d8c2f4; font-size:15px; }}
+.version-details h4 {{ margin:16px 0 8px; color:#aaa; font-size:12px; }}
+.detail-grid {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:9px; }}
+.detail-item {{ display:flex; flex-direction:column; gap:5px; padding:10px; background:#292934; border-radius:6px; min-width:0; }}
+.detail-item span {{ color:#999; font-size:11px; }}
+.detail-item strong {{ color:#eee; font-size:12px; overflow-wrap:anywhere; }}
+.file-list {{ display:flex; flex-direction:column; gap:6px; }}
+.file-row {{ display:flex; justify-content:space-between; gap:12px; padding:8px 10px; background:#292934; border-radius:5px; font-size:11px; }}
+.file-row span:last-child {{ color:#aaa; text-align:right; }}
 .trigger-section {{
     background: #292438;
     padding: 16px;
@@ -481,13 +543,16 @@ pre {{
     gap: 9px;
 }}
 
-.trigger-word {{
+ .trigger-word {{
     background: #49316b;
     color: #e4caff;
     padding: 7px 12px;
+    border:0;
     border-radius: 7px;
     font-size: 13px;
+    cursor:pointer;
 }}
+.trigger-word:hover {{ background:#68449a; }}
 
 .copy-trigger-button,
 .prompt-heading button {{
@@ -586,6 +651,11 @@ footer {{
 </header>
 
 <main>
+
+    <section class="panel model-details-panel">
+        <h2>Model Details</h2>
+        <div class="detail-grid">{model_details_html}</div>
+    </section>
 
     <section class="panel">
 
@@ -797,6 +867,11 @@ async function copyPrompt(button) {{
 
     await copyText(prompt, button);
 
+}}
+
+async function copyTriggerWord(button) {{
+    const word = button.textContent.trim();
+    if (word) await copyText(word, button);
 }}
 
 async function copyTriggerWords(button) {{

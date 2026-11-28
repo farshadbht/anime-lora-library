@@ -38,6 +38,7 @@ from library_storage import (
     is_valid_civitai_archive
 )
 from external_model_page import generate_external_model_page
+import library_maintenance as maintenance
 from bulk_import import render_bulk_import_page
 from download_center import render_download_center_page
 
@@ -1158,6 +1159,82 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
     }
 
 
+
+def run_library_maintenance(action, entry_id=None, progress_callback=None, download_control=None):
+    """Background worker for the main-page library health and repair controls."""
+    action = str(action or "").strip().lower()
+    if action not in {"check", "update"}:
+        raise ValueError("Choose either a health check or an update.")
+    if action == "check":
+        result = maintenance.scan_library(
+            LIBRARY_PATH, DOWNLOADS, SETTINGS_PATH,
+            entry_id=entry_id, check_remote=True
+        )
+        if download_control:
+            download_control.checkpoint()
+        return result
+
+    library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+    settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    selected = []
+    for franchise in library.get("anime", []):
+        for entry in franchise.get("characters", []):
+            key = str(entry.get("id") or entry.get("folder") or "")
+            if entry_id is None or key == str(entry_id):
+                selected.append((entry, franchise))
+    if entry_id is not None and not selected:
+        raise ValueError("The selected LoRA is no longer registered in the library.")
+
+    results = []
+    for index, (entry, franchise) in enumerate(selected, 1):
+        if download_control:
+            download_control.checkpoint()
+        if progress_callback:
+            progress_callback({
+                "stage": "updating",
+                "message": f"Updating {entry.get('name') or entry.get('folder')} ({index}/{len(selected)})...",
+                "progress_percent": round((index - 1) * 100 / max(1, len(selected)), 1)
+            })
+        try:
+            if entry.get("storage_type") == "external":
+                raise ValueError("External folders are checked locally but are not modified by Civitai updates.")
+            result = maintenance.update_entry(
+                entry, franchise, DOWNLOADS, settings,
+                progress_callback=progress_callback,
+                download_control=download_control
+            )
+            result["success"] = not bool(result.get("errors"))
+            results.append(result)
+            root = resolve_entry_storage_path(entry, DOWNLOADS)
+            entry_id_value = str(entry.get("id") or "")
+            if entry_id_value:
+                generate_offline_site(
+                    root, entry_id=entry_id_value,
+                    output_path=PAGE_CACHE_PATH / entry_id_value / "index.html",
+                    asset_url_prefix=f"/library-files/{entry_id_value}/"
+                )
+            else:
+                generate_offline_site(root)
+        except Exception as error:
+            results.append({
+                "entry_id": str(entry.get("id") or entry.get("folder") or ""),
+                "name": entry.get("name") or entry.get("folder"),
+                "success": False, "error": str(error)
+            })
+
+    LIBRARY_PATH.write_text(
+        json.dumps(library, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    generate()
+    failed = sum(not item.get("success") for item in results)
+    return {
+        "success": failed == 0,
+        "updated_entries": len(results) - failed,
+        "failed_entries": failed,
+        "results": results
+    }
+
+
 def library_health_check():
     """Report missing folders, pages, metadata, and checkpoint references."""
     library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
@@ -2042,6 +2119,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/storage-settings",
             "/comfyui-settings",
             "/library-health",
+            "/library-maintenance",
             "/edit-franchise",
             "/create-franchise",
             "/move-characters"
@@ -2085,6 +2163,12 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                 result = update_comfyui_lora_directory(data.get("comfyui_lora_directory", ""))
             elif route == "/library-health":
                 result = library_health_check()
+            elif route == "/library-maintenance":
+                action = data.get("action", "check")
+                job_id = DOWNLOAD_JOBS.submit(
+                    run_library_maintenance, action, data.get("entry_id")
+                )
+                result = {"success": True, "job_id": job_id, "message": "Library maintenance job queued."}
             elif route == "/edit-franchise":
                 result = edit_franchise(
                     data.get("current_name", ""),

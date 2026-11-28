@@ -138,7 +138,7 @@ def download_file(
                 })
             return (destination, False) if return_status else destination
         _safe_print(f"Existing file failed validation; downloading again: {destination.name}")
-        destination.unlink()
+        # Keep the previous file until a fully downloaded replacement is ready.
 
     retry_attempt = 0
     while True:
@@ -151,7 +151,7 @@ def download_file(
         if existing_size and expected_size is not None and existing_size == expected_size:
             if _existing_file_matches(partial, expected_size, expected_sha256, download_control):
                 checkpoint()
-                partial.replace(destination)
+                __import__('os').replace(partial, destination)
                 _safe_print(f"Recovered completed partial download: {destination.name}")
                 return (destination, True) if return_status else destination
             partial.unlink()
@@ -189,7 +189,7 @@ def download_file(
                         and _existing_file_matches(partial, expected_size, expected_sha256, download_control)
                     ):
                         checkpoint()
-                        partial.replace(destination)
+                        __import__('os').replace(partial, destination)
                         _safe_print(f"Recovered completed partial download: {destination.name}")
                         return (destination, True) if return_status else destination
     
@@ -340,7 +340,7 @@ def download_file(
             )
 
     checkpoint()
-    partial.replace(destination)
+    __import__('os').replace(partial, destination)
     if progress_callback:
         progress_callback({
             "stage": "downloading",
