@@ -25,6 +25,51 @@ class SafetensorsHealthTests(unittest.TestCase):
             invalid.write_bytes(b"not a safetensors file")
             self.assertIn("header", maintenance._safetensors_error(invalid).lower())
 
+    def test_scan_entry_detects_same_version_file_changed_on_civitai(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            downloads = Path(temporary)
+            root = downloads / "Fixture LoRA"
+            version = root / "Versions" / "v1 [101]"
+            files = version / "Files"
+            files.mkdir(parents=True)
+            header = json.dumps({"__metadata__": {"format": "pt"}}).encode("utf-8")
+            asset = files / "weights.safetensors"
+            asset.write_bytes(len(header).to_bytes(8, "little") + header + b"weights")
+            (root / "Metadata.json").write_text(json.dumps({
+                "id": 55, "name": "Fixture LoRA", "updatedAt": "2026-01-01T00:00:00Z"
+            }), encoding="utf-8")
+            (root / "ArchiveIndex.json").write_text(json.dumps({
+                "versions": [{"id": 101, "name": "v1", "folder": "Versions/v1 [101]"}]
+            }), encoding="utf-8")
+            (version / "VersionMetadata.json").write_text(json.dumps({
+                "id": 101, "files": [{"name": "weights.safetensors"}]
+            }), encoding="utf-8")
+
+            class FakeApi:
+                def get_model(self, model_id):
+                    return {
+                        "id": model_id,
+                        "updatedAt": "2026-01-01T00:00:00Z",
+                        "modelVersions": [{"id": 101}]
+                    }
+
+                def get_all_versions(self, _model):
+                    return [{
+                        "id": 101,
+                        "files": [{
+                            "name": "weights.safetensors",
+                            "sizeKB": asset.stat().st_size / 1024,
+                            "hashes": {"SHA256": "0" * 64}
+                        }]
+                    }]
+
+            result = maintenance.scan_entry(
+                {"id": "entry-1", "name": "Fixture LoRA", "folder": "Fixture LoRA"},
+                {"name": "Fixture Franchise"}, downloads,
+                api=FakeApi(), check_remote=True
+            )
+            self.assertIn("outdated_model_file", {item["issue"] for item in result["issues"]})
+
     def test_scan_entry_reports_corrupt_and_missing_expected_assets(self):
         with tempfile.TemporaryDirectory() as temporary:
             downloads = Path(temporary)
