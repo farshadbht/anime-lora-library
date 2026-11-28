@@ -902,8 +902,10 @@ async function removeCheckpointFromComfyUI(button) {{
             throw new Error(settings.error || "Could not read the saved ComfyUI destination.");
         }}
         destination = String(settings.comfyui_lora_directory || "").trim();
-        if (!destination) {{
-            alert("Set your ComfyUI LoRA folder in Settings before removing copied files.");
+        if (!destination) destination = await selectCopyDestinationFolder();
+        if (destination === null) return;
+        if (!String(destination).trim()) {{
+            alert("Choose a ComfyUI LoRA folder first.");
             return;
         }}
     }} catch (error) {{
