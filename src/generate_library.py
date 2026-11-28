@@ -178,6 +178,19 @@ def generate():
             checkpoint_text = (
                 " / ".join(checkpoints) if checkpoints else "Unknown"
             )
+            stats = metadata.get("stats") if isinstance(metadata.get("stats"), dict) else {}
+            published_at = str(metadata.get("publishedAt") or "")
+            published_text = published_at[:10] if published_at else "Unknown"
+            download_count = int(stats.get("downloadCount") or 0)
+            like_count = int(stats.get("thumbsUpCount") or stats.get("likes") or 0)
+            try:
+                safetensors_bytes = sum(
+                    path.stat().st_size for path in folder.rglob("*")
+                    if path.is_file() and path.suffix.casefold() == ".safetensors"
+                )
+            except OSError:
+                safetensors_bytes = 0
+            size_mb = safetensors_bytes / (1024 * 1024)
 
             images = []
             if versions_folder.exists():
@@ -225,28 +238,30 @@ def generate():
 
             character_key = str(character.get("id") or character.get("folder") or character["name"])
             character_rows.append(f"""
-                <a class="character-row"
-                   href="{escape(link, quote=True)}"
+                <div class="character-row"
                    data-character="{escape(character_key, quote=True)}"
                    data-name="{escape(character["name"], quote=True)}"
                    data-checkpoint="{escape(checkpoint_text, quote=True)}"
                    data-author="{escape(artist, quote=True)}"
+                   data-published="{escape(published_text, quote=True)}"
+                   data-downloads="{download_count}"
+                   data-likes="{like_count}"
+                   data-size="{safetensors_bytes}"
                    data-search="{escape(search_text, quote=True)}">
-
-                    <span class="character-name">
-                        {escape(character["name"])}
+                    <a class="character-name" href="{escape(link, quote=True)}">{escape(character["name"])}</a>
+                    <span class="checkpoint">{escape(checkpoint_text)}</span>
+                    <span class="artist">{escape(artist)}</span>
+                    <span class="published">{escape(published_text)}</span>
+                    <span class="downloads">{download_count:,}</span>
+                    <span class="likes">{like_count:,}</span>
+                    <span class="size-mb">{size_mb:,.1f}</span>
+                    <span class="entry-actions">
+                        <button type="button" class="entry-maintenance-button" data-maintenance="check" data-entry-id="{escape(character_key, quote=True)}">Check</button>
+                        <button type="button" class="entry-maintenance-button update" data-maintenance="update" data-entry-id="{escape(character_key, quote=True)}">Repair / Update</button>
                     </span>
-
-                    <span class="checkpoint">
-                        {escape(checkpoint_text)}
-                    </span>
-
-                    <span class="artist">
-                        {escape(artist)}
-                    </span>
-
                     {preview_html}
-                </a>
+                    <span class="entry-status" aria-live="polite"></span>
+                </div>
             """)
 
             valid_count += 1
@@ -269,14 +284,20 @@ def generate():
                     </span>
                 </summary>
 
+                <div class="table-scroll">
                 <div class="column-headings">
                     <button type="button" class="column-sort" data-sort="name">Character <span class="sort-indicator"></span><i class="column-resizer" data-resize="1"></i></button>
                     <button type="button" class="column-sort" data-sort="checkpoint">Checkpoint <span class="sort-indicator"></span><i class="column-resizer" data-resize="2"></i></button>
-                    <button type="button" class="column-sort" data-sort="author">Author <span class="sort-indicator"></span></button>
+                    <button type="button" class="column-sort" data-sort="author">Author <span class="sort-indicator"></span><i class="column-resizer" data-resize="3"></i></button>
+                    <button type="button" class="column-sort" data-sort="published">Published <span class="sort-indicator"></span><i class="column-resizer" data-resize="4"></i></button>
+                    <button type="button" class="column-sort" data-sort="downloads">Downloads <span class="sort-indicator"></span><i class="column-resizer" data-resize="5"></i></button>
+                    <button type="button" class="column-sort" data-sort="likes">Likes <span class="sort-indicator"></span><i class="column-resizer" data-resize="6"></i></button>
+                    <button type="button" class="column-sort" data-sort="size">Size (MB) <span class="sort-indicator"></span><i class="column-resizer" data-resize="7"></i></button>
+                    <span class="actions-heading">Actions <i class="column-resizer" data-resize="8"></i></span>
                 </div>
-
                 <div class="character-list">
                     {''.join(character_rows)}
+                </div>
                 </div>
             </details>
         """)
@@ -1670,14 +1691,14 @@ main {{
     margin-left: auto;
 }}
 
+ .table-scroll {{ overflow-x: auto; width: 100%; }}
 .column-headings,
 .character-row {{
     display: grid;
-    grid-template-columns: minmax(120px, var(--col-one, 32%))
-                           minmax(140px, var(--col-two, 42%))
-                           minmax(100px, 1fr);
+    grid-template-columns: var(--col-one, 220px) var(--col-two, 190px) var(--col-three, 140px) var(--col-four, 110px) var(--col-five, 100px) var(--col-six, 80px) var(--col-seven, 95px) var(--col-eight, 170px);
     gap: 5px;
     align-items: center;
+    min-width: 1200px;
 }}
 
 .column-headings {{
@@ -1730,14 +1751,22 @@ main {{
     overflow: visible;
 }}
 
-.character-row {{
+ .character-row {{
     position: relative;
     padding: 8px 12px;
-    min-height: 32px;
+    min-height: 38px;
     color: #ddd;
-    text-decoration: none;
     border-bottom: 1px solid #30303a;
 }}
+.character-name {{ color: #c9a7ff; font-weight: bold; text-decoration: none; min-width: 0; overflow-wrap: anywhere; }}
+.character-name:hover {{ text-decoration: underline; }}
+.published,.downloads,.likes,.size-mb {{ color: #aaa; font-size: 11px; font-variant-numeric: tabular-nums; }}
+.entry-actions {{ display:flex; gap:5px; flex-wrap:wrap; }}
+.entry-maintenance-button {{ border:1px solid #55476a; background:#30283d; color:#d8c2f4; border-radius:5px; padding:5px 7px; font-size:10px; cursor:pointer; }}
+.entry-maintenance-button.update {{ background:#347e75; border-color:#347e75; color:white; }}
+.entry-maintenance-button:disabled {{ opacity:.5; cursor:wait; }}
+.actions-heading {{ position:relative; padding-left:3px; }}
+.entry-status {{ display:none; grid-column:1 / -1; color:#aaa; font-size:10px; }}
 
 .character-row:last-child {{
     border-bottom: none;
@@ -1794,27 +1823,10 @@ footer {{
 }}
 
 @media (max-width: 650px) {{
-    .column-headings,
-    .character-row {{
-        grid-template-columns: minmax(90px, 1fr)
-                               minmax(100px, 1.2fr);
-    }}
-
-    .column-headings .column-sort:last-of-type,
-    .character-row .artist {{
-        display: none;
-    }}
-    .column-headings,
-    .character-row {{
-        grid-template-columns: minmax(90px, 1fr) minmax(100px, 1.2fr);
-    }}
-    .column-resizer {{ display: none; }}
-
-    .hover-preview {{
-        left: auto;
-        right: 5px;
-    }}
+    .table-scroll {{ overflow-x: auto; }}
+    .column-resizer {{ display:block; }}
 }}
+
 </style>
 </head>
 
@@ -2503,44 +2515,36 @@ document.querySelectorAll(".column-sort").forEach(button => {{
 }});
 
 function applyColumnWidths(widths) {{
-    if (!Array.isArray(widths) || widths.length !== 2) return;
-    let one = Math.max(18, Math.min(60, Number(widths[0]) || 32));
-    let two = Math.max(18, Math.min(60, Number(widths[1]) || 42));
-    if (one + two > 82) {{
-        const scale = 82 / (one + two);
-        one *= scale;
-        two *= scale;
-    }}
-    document.documentElement.style.setProperty("--col-one", one + "%");
-    document.documentElement.style.setProperty("--col-two", two + "%");
+    if (!Array.isArray(widths) || widths.length !== 8) return;
+    const minimums = [140,120,90,85,75,65,75,130];
+    const names = ["one","two","three","four","five","six","seven","eight"];
+    widths.forEach((value,index) => {{
+        const width = Math.max(minimums[index], Math.min(700, Number(value) || [220,190,140,110,100,80,95,170][index]));
+        document.documentElement.style.setProperty("--col-" + names[index], width + "px");
+    }});
 }}
+let activeColumnWidths = [220,190,140,110,100,80,95,170];
 try {{
     const savedWidths = JSON.parse(localStorage.getItem(columnWidthKey) || "null");
-    if (savedWidths) applyColumnWidths(savedWidths);
+    if (Array.isArray(savedWidths) && savedWidths.length === 2) activeColumnWidths = [savedWidths[0],savedWidths[1],140,110,100,80,95,170];
+    else if (Array.isArray(savedWidths) && savedWidths.length === 7) activeColumnWidths = [...savedWidths,170];
+    else if (Array.isArray(savedWidths) && savedWidths.length === 8) activeColumnWidths = savedWidths;
+    applyColumnWidths(activeColumnWidths);
 }} catch (_) {{}}
 document.querySelectorAll(".column-resizer").forEach(handle => {{
     handle.addEventListener("pointerdown", event => {{
-        event.preventDefault();
-        const header = handle.closest(".column-headings");
-        const bounds = header.getBoundingClientRect();
-        const style = getComputedStyle(document.documentElement);
-        const readPercent = (name, fallback) => {{
-            const raw = style.getPropertyValue(name).trim();
-            return raw.endsWith("%") ? Number(raw.slice(0, -1)) : fallback;
-        }};
-        let first = readPercent("--col-one", 32);
-        let second = readPercent("--col-two", 42);
-        const resizeColumn = Number(handle.dataset.resize);
+        event.preventDefault(); event.stopPropagation();
+        const index = Number(handle.dataset.resize) - 1;
+        if (index < 0 || index > 7) return;
+        const startX = event.clientX, startWidth = activeColumnWidths[index];
+        const minimums = [140,120,90,85,75,65,75,130];
         const move = moveEvent => {{
-            const usable = Math.max(1, bounds.width - 24);
-            const x = Math.max(0, Math.min(usable, moveEvent.clientX - bounds.left - 12));
-            if (resizeColumn === 1) first = Math.max(18, Math.min(82 - second, 60, x / usable * 100));
-            else second = Math.max(18, Math.min(82 - first, 60, (x / usable * 100) - first));
-            applyColumnWidths([first, second]);
+            activeColumnWidths[index] = Math.max(minimums[index], Math.min(700, startWidth + moveEvent.clientX - startX));
+            applyColumnWidths(activeColumnWidths);
         }};
         const up = () => {{
             document.removeEventListener("pointermove", move);
-            try {{ localStorage.setItem(columnWidthKey, JSON.stringify([first, second])); }} catch (_) {{}}
+            try {{ localStorage.setItem(columnWidthKey, JSON.stringify(activeColumnWidths)); }} catch (_) {{}}
         }};
         document.addEventListener("pointermove", move);
         document.addEventListener("pointerup", up, {{ once: true }});
