@@ -158,8 +158,11 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 .image-card img{width:100%;height:260px;flex:0 0 260px;object-fit:contain;background:#17171d;border-radius:6px}
 .image-card{align-self:stretch}
  .description{white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
-.overview{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(340px,.85fr);gap:16px;align-items:start}
+.overview{margin-top:14px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(340px,.85fr);gap:16px;align-items:start}
 .overview>.panel{min-width:0;height:100%}
+.remove-comfyui-button{background:#633b49;color:#ffe5ec;border:1px solid #865064}
+.remove-comfyui-button:hover{background:#7a4658}
+.remove-comfyui-button:disabled{opacity:.55;cursor:wait}
 .description{white-space:normal;line-height:1.7;overflow-wrap:anywhere}
 .details-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
 .details-table th,.details-table td{padding:10px 8px;border-bottom:1px solid #383842;text-align:left;vertical-align:top;overflow-wrap:anywhere}
@@ -174,7 +177,7 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 <header><div class="actions"><a class="back" href="/downloads/index.html">← Back to Library</a>
 <button type="button" onclick="openFolder(this)">Open LoRA Folder</button>
 <button type="button" onclick="openCheckpointFolder(this)" __CHECKPOINT_DISABLED__>Open Safetensors Folder</button>
-<button class="copy-checkpoint-button" type="button" onclick="copyCheckpointToFolder(this)" __COPY_DISABLED__>Copy Safetensors to Folder</button></div>
+<button class="copy-checkpoint-button" type="button" onclick="copyCheckpointToFolder(this)" __COPY_DISABLED__>Copy Safetensors to Folder</button><button class="remove-comfyui-button" type="button" onclick="removeCheckpointFromComfyUI(this)" __COPY_DISABLED__>Remove from ComfyUI</button></div>
 <h1>__TITLE__</h1><div class="muted">Created by __CREATOR__ · Externally registered (files remain in original location)</div></header>
 <main>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
@@ -235,6 +238,23 @@ async function copyCheckpointToFolder(button){
   const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not copy the SafeTensors file.");
   alert(result.message+"\\nFiles: "+(result.copied||[]).join(", ")+"\\nDestination: "+result.destination);button.textContent="Copied!";
  }catch(error){alert(error.message);button.textContent=old;}finally{button.disabled=false;}
+}
+async function removeCheckpointFromComfyUI(button){
+ let destination="";
+ try{
+  const settingsResponse=await fetch("/app-settings");const settings=await settingsResponse.json();
+  if(!settingsResponse.ok||!settings.success)throw new Error(settings.error||"Could not read the saved ComfyUI destination.");
+  destination=String(settings.comfyui_lora_directory||"").trim();
+  if(!destination){alert("Set your ComfyUI LoRA folder in Settings before removing copied files.");return;}
+ }catch(error){alert(error.message||"Could not read the saved ComfyUI destination.");return;}
+ if(!confirm("Remove the checkpoint files copied for this LoRA from the configured ComfyUI folder? The original downloaded archive will not be touched."))return;
+ const old=button.textContent;button.disabled=true;button.textContent="Removing...";
+ try{
+  const response=await fetch("/remove-comfyui-copy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({entry_id:__ENTRY_ID__,destination})});
+  const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not remove the ComfyUI copies.");
+  const removed=(result.removed||[]).join(", "),missing=(result.missing||[]).length?"\\nAlready missing: "+result.missing.join(", "):"";
+  alert(result.message+(removed?"\\nFiles: "+removed:"")+missing+"\\nDestination: "+result.destination);button.textContent="Removed!";
+ }catch(error){alert(error.message||"Could not remove the ComfyUI copies.");button.textContent=old;}finally{button.disabled=false;}
 }
 </script></body></html>"""
     page = (page.replace("__CHECKPOINT_DISABLED__", "" if safetensors_found else "disabled")
