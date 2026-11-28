@@ -1815,13 +1815,13 @@ def copy_safetensors_to_folder(entry_id, destination, version_id=None):
         raise ValueError("No .safetensors files were found for this LoRA.")
 
     # Give ComfyUI-friendly names while preserving the original archive files.
-    metadata = {}
+    metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
     try:
         loaded = json.loads((entry_root / "Metadata.json").read_text(encoding="utf-8"))
         if isinstance(loaded, dict):
             metadata = loaded
     except (OSError, UnicodeError, json.JSONDecodeError):
-        metadata = {}
+        pass
     creator = metadata.get("creator") or {}
     creator_name = (
         creator.get("username") if isinstance(creator, dict) else str(creator)
@@ -1833,17 +1833,26 @@ def copy_safetensors_to_folder(entry_id, destination, version_id=None):
     seen_names = set()
     already_present = []
     for index, source in enumerate(selected_files, 1):
-        version_folder = source.parent.parent
+        version_folder = (
+            source.parent.parent
+            if source.parent.name.casefold() == "files"
+            and source.parent.parent != entry_root
+            else None
+        )
         version_metadata = {}
-        try:
-            loaded = json.loads(
-                (version_folder / "VersionMetadata.json").read_text(encoding="utf-8")
-            )
-            if isinstance(loaded, dict):
-                version_metadata = loaded
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            version_metadata = {}
-        version_name = str(version_metadata.get("name") or version_folder.name).strip()
+        if version_folder is not None:
+            try:
+                loaded = json.loads(
+                    (version_folder / "VersionMetadata.json").read_text(encoding="utf-8")
+                )
+                if isinstance(loaded, dict):
+                    version_metadata = loaded
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                version_metadata = {}
+        version_name = str(
+            version_metadata.get("name")
+            or (version_folder.name if version_folder is not None else "Original")
+        ).strip()
         base_name = safe_name(
             f"{character_name} - {creator_name} - {version_name or 'Version'}",
             max_length=150
