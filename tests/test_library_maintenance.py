@@ -104,6 +104,42 @@ class SafetensorsHealthTests(unittest.TestCase):
             self.assertEqual(result["status"], "needs_attention")
 
 
+    def test_scan_library_can_check_only_selected_entry_ids(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / "downloads"
+            downloads.mkdir()
+            entries = []
+            for entry_id, name in (("one", "First LoRA"), ("two", "Second LoRA")):
+                model_root = downloads / name
+                model_root.mkdir()
+                (model_root / "Metadata.json").write_text(
+                    json.dumps({"id": entry_id, "name": name}), encoding="utf-8"
+                )
+                (model_root / "ArchiveIndex.json").write_text(
+                    json.dumps({"versions": []}), encoding="utf-8"
+                )
+                entries.append({
+                    "id": entry_id, "name": name, "folder": name,
+                    "storage_type": "managed"
+                })
+            library_path = root / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{"name": "Fixture Franchise", "characters": entries}]
+            }), encoding="utf-8")
+            settings_path = root / "settings.json"
+            settings_path.write_text(json.dumps({}), encoding="utf-8")
+
+            result = maintenance.scan_library(
+                library_path, downloads, settings_path,
+                check_remote=False, entry_ids=["two"]
+            )
+
+            self.assertEqual(result["checked_entries"], 1)
+            self.assertEqual([item["entry_id"] for item in result["entries"]], ["two"])
+            self.assertEqual(result["entries"][0]["name"], "Second LoRA")
+
+
 class InPlaceRepairTests(unittest.TestCase):
     def test_update_keeps_existing_version_folder_and_old_files(self):
         with tempfile.TemporaryDirectory() as temporary:
