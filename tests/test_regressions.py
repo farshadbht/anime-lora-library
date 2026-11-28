@@ -1286,6 +1286,54 @@ class SafeTensorsCopyTests(unittest.TestCase):
             self.assertEqual(existing.read_bytes(), b"user existing model")
             self.assertTrue(first.is_file())
 
+    def test_remove_comfyui_copy_removes_only_tracked_files_and_preserves_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads, library_path, first, _second = self._create_library_fixture(root)
+            destination = root / "ComfyUI" / "models" / "loras"
+            destination.mkdir(parents=True)
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+            ):
+                copied = library_server_module.copy_safetensors_to_folder(
+                    "fixture-entry", str(destination), version_id="101"
+                )
+                copied_path = destination / copied["copied"][0]
+                unrelated = destination / "unrelated.safetensors"
+                unrelated.write_bytes(b"keep this user file")
+                result = library_server_module.remove_safetensors_from_comfyui(
+                    "fixture-entry", str(destination)
+                )
+
+            self.assertEqual(result["removed"], [copied_path.name])
+            self.assertFalse(copied_path.exists())
+            self.assertTrue(unrelated.is_file())
+            self.assertEqual(unrelated.read_bytes(), b"keep this user file")
+            self.assertTrue(first.is_file())
+
+    def test_remove_comfyui_copy_refuses_untracked_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads, library_path, first, _second = self._create_library_fixture(root)
+            destination = root / "ComfyUI" / "models" / "loras"
+            destination.mkdir(parents=True)
+            unrelated = destination / "unrelated.safetensors"
+            unrelated.write_bytes(b"user file")
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+            ):
+                with self.assertRaisesRegex(ValueError, "Only files copied by this app version"):
+                    library_server_module.remove_safetensors_from_comfyui(
+                        "fixture-entry", str(destination)
+                    )
+
+            self.assertTrue(unrelated.is_file())
+            self.assertTrue(first.is_file())
+
     def test_desktop_copy_uses_native_folder_picker_http_route(self):
         desktop_source = (
             Path(__file__).resolve().parents[1] / "src" / "desktop_app.py"
