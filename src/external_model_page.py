@@ -113,7 +113,7 @@ def generate_external_model_page(entry, page_path):
         '<tr><th scope="row">' + html.escape(str(label)) + '</th><td>' +
         html.escape(str(value)) + '</td></tr>'
         for label, value in detail_rows if value not in (None, "")
-    )
+    ) + '</tbody></table>'
     trained_words = metadata.get("trainedWords") or metadata.get("trained_words") or []
     trigger_words = []
     for item in trained_words if isinstance(trained_words, list) else []:
