@@ -99,7 +99,13 @@ def generate_external_model_page(entry, page_path):
     ) if value not in (None, "")) or "Not available"
     detail_rows = [
         ("Type", metadata.get("type") or "Unknown"),
-        ("Published", str(metadata.get("publishedAt") or "Unknown")[:10]),
+        ("Published", str(
+            metadata.get("publishedAt")
+            or metadata.get("createdAt")
+            or latest_version.get("publishedAt")
+            or latest_version.get("createdAt")
+            or "Unknown"
+        )[:10]),
         ("Last updated", str(metadata.get("updatedAt") or "Unknown")[:10]),
         ("Base Model", ", ".join(str(value) for value in base_models) or "Unknown"),
         ("Downloads", stats.get("downloadCount", "Unknown")),
