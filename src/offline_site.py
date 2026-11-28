@@ -705,17 +705,6 @@ footer {{
 
 <main>
 
-    <section class="model-overview">
-        <section class="panel description-panel">
-            <h2>Model Description</h2>
-            <div class="description">{description}</div>
-        </section>
-        <aside class="panel model-details-panel">
-            <h2>Model Details</h2>
-            <div id="selectedVersionDetails">{initial_version_details_html}</div>
-        </aside>
-    </section>
-
     <section class="panel">
 
         <h2>Model Versions</h2>
@@ -727,6 +716,17 @@ footer {{
     </section>
 
     {''.join(gallery_html)}
+
+    <section class="model-overview">
+        <section class="panel description-panel">
+            <h2>Model Description</h2>
+            <div class="description">{description}</div>
+        </section>
+        <aside class="panel model-details-panel">
+            <h2>Model Details</h2>
+            <div id="selectedVersionDetails">{initial_version_details_html}</div>
+        </aside>
+    </section>
 
 </main>
 
