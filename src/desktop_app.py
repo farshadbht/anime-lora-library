@@ -89,7 +89,7 @@ p { margin: 10px 0 25px; color: #9995a6; font-size: 13px; }
 <body>
 <main class="splash">
     <img class="app-logo" src="__APP_LOGO_DATA_URI__" alt="Anime LoRA Library">
-    <h1>Anime LoRA Library</h1>
+
     <p>Your collection is getting ready.</p>
     <div class="track" role="progressbar" aria-label="Loading"></div>
     <div id="status">Preparing your library...</div>
