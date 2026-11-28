@@ -730,7 +730,7 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 "<html>legacy page</html>", encoding="utf-8"
             )
             (current_page_folder / "index.html").write_text(
-                '<button class="open-folder-button">Open LoRA Folder</button><button class="open-checkpoint-button">Open Safetensors Folder</button><button class="copy-checkpoint-button">Copy Safetensors to Folder</button><script>fetch("/select-destination-folder");fetch("/app-settings");settings.comfyui_lora_directory</script><section data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1"></section>',
+                '<button class="open-folder-button">Open LoRA Folder</button><button class="open-checkpoint-button">Open Safetensors Folder</button><button class="copy-checkpoint-button">Copy Safetensors to Folder</button><script>fetch("/select-destination-folder");fetch("/app-settings");settings.comfyui_lora_directory</script><section data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1" data-comfyui-remove="tracked-v1"></section>',
                 encoding="utf-8"
             )
 
