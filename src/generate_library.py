@@ -2444,7 +2444,7 @@ async function runMaintenance(action, entryId, button, statusElement, entryIds) 
         const started = await response.json();
         if (!response.ok || !started.success || !started.job_id) throw new Error(started.error || "Could not start maintenance.");
         let job = null;
-        for (let attempt = 0; attempt < 180; attempt++) {{
+        for (let attempt = 0; attempt < 1800; attempt++) {{
             await new Promise(resolve => setTimeout(resolve, 1000));
             const poll = await fetch("/download-status?job_id=" + encodeURIComponent(started.job_id));
             const payload = await poll.json();
