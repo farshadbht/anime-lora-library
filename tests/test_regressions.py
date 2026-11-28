@@ -730,7 +730,7 @@ class OfflinePageRefreshTests(unittest.TestCase):
                 "<html>legacy page</html>", encoding="utf-8"
             )
             (current_page_folder / "index.html").write_text(
-                '<button class="open-folder-button">Open LoRA Folder</button><button class="open-checkpoint-button">Open Safetensors Folder</button><button class="copy-checkpoint-button">Copy Safetensors to Folder</button><script>fetch("/select-destination-folder");fetch("/app-settings");settings.comfyui_lora_directory</script><section data-layout-position="after-gallery" data-trigger-style="purple-v1"></section>',
+                '<button class="open-folder-button">Open LoRA Folder</button><button class="open-checkpoint-button">Open Safetensors Folder</button><button class="copy-checkpoint-button">Copy Safetensors to Folder</button><script>fetch("/select-destination-folder");fetch("/app-settings");settings.comfyui_lora_directory</script><section data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1"></section>',
                 encoding="utf-8"
             )
 
@@ -1186,6 +1186,16 @@ class SafeTensorsCopyTests(unittest.TestCase):
         second = version_two / "fixture-v2.safetensors"
         first.write_bytes(b"version one weights")
         second.write_bytes(b"version two weights")
+        (source_root / "Metadata.json").write_text(json.dumps({
+            "name": "Fixture Character",
+            "creator": {"username": "fixture-author"}
+        }), encoding="utf-8")
+        (version_one.parent / "VersionMetadata.json").write_text(json.dumps({
+            "id": 101, "name": "Version One"
+        }), encoding="utf-8")
+        (version_two.parent / "VersionMetadata.json").write_text(json.dumps({
+            "id": 202, "name": "Version Two"
+        }), encoding="utf-8")
         library_path = root / "config" / "library.json"
         library_path.parent.mkdir(parents=True)
         library_path.write_text(json.dumps({
@@ -1221,12 +1231,13 @@ class SafeTensorsCopyTests(unittest.TestCase):
                     "fixture-entry", str(destination), version_id="101"
                 )
 
-            copied = destination / first.name
-            self.assertEqual(result["copied"], [first.name])
+            copied_name = "Fixture Character - fixture-author - Version One.safetensors"
+            copied = destination / copied_name
+            self.assertEqual(result["copied"], [copied_name])
             self.assertTrue(copied.is_file())
             self.assertEqual(copied.read_bytes(), first.read_bytes())
             self.assertTrue(first.is_file())
-            self.assertFalse((destination / second.name).exists())
+            self.assertFalse((destination / "Fixture Character - fixture-author - Version Two.safetensors").exists())
             self.assertTrue(second.is_file())
 
     def test_copy_safetensors_uses_saved_comfyui_destination_when_no_path_is_supplied(self):
@@ -1250,8 +1261,9 @@ class SafeTensorsCopyTests(unittest.TestCase):
                 )
 
             self.assertEqual(result["destination"], str(destination.resolve()))
-            self.assertEqual(result["copied"], [first.name])
-            self.assertTrue((destination / first.name).is_file())
+            copied_name = "Fixture Character - fixture-author - Version One.safetensors"
+            self.assertEqual(result["copied"], [copied_name])
+            self.assertTrue((destination / copied_name).is_file())
 
     def test_copy_safetensors_never_overwrites_existing_destination_file(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1259,7 +1271,7 @@ class SafeTensorsCopyTests(unittest.TestCase):
             downloads, library_path, first, _second = self._create_library_fixture(root)
             destination = root / "ComfyUI" / "models" / "loras"
             destination.mkdir(parents=True)
-            existing = destination / first.name
+            existing = destination / "Fixture Character - fixture-author - Version One.safetensors"
             existing.write_bytes(b"user existing model")
 
             with (
