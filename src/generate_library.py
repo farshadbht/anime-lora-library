@@ -931,11 +931,49 @@ storageButton.addEventListener("click",async()=>{
  }catch(error){storageStatus.textContent="ERROR: "+error.message;}finally{storageButton.disabled=false;}
 });
 
-// Settings health actions use the same all-entry maintenance pipeline as category actions.
-document.getElementById("health-check-button").addEventListener("click",event=>
- runMaintenance("check",null,event.currentTarget,document.getElementById("health-status")));
-document.getElementById("health-repair-all-button").addEventListener("click",event=>
- runMaintenance("update",null,event.currentTarget,document.getElementById("health-status")));
+// Settings lives in the management page, so it needs its own handler here.
+// The main Library page has a separate script and its own runMaintenance function.
+async function runLibraryWideMaintenance(action, button) {
+ const status=document.getElementById("health-status");
+ const buttons=[document.getElementById("health-check-button"),document.getElementById("health-repair-all-button")];
+ if(action==="update"&&!window.confirm("Repair/update all registered LoRAs that have a Civitai source? Existing archived versions are preserved; invalid files are replaced only after a successful download."))return;
+ const oldText=button.textContent;
+ buttons.forEach(item=>item.disabled=true);
+ button.textContent=action==="check"?"Checking...":"Updating...";
+ status.textContent=action==="check"?"Starting library-wide health check...":"Starting library-wide repair/update...";
+ try {
+  const response=await fetch("/library-maintenance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,entry_id:null,entry_ids:null})});
+  const started=await response.json();
+  if(!response.ok||!started.success||!started.job_id)throw new Error(started.error||"Could not start library maintenance.");
+  let job=null;
+  for(let attempt=0;attempt<1800;attempt++){
+   await new Promise(resolve=>setTimeout(resolve,1000));
+   const poll=await fetch("/download-status?job_id="+encodeURIComponent(started.job_id));
+   const payload=await poll.json();
+   if(!poll.ok||!payload.success)throw new Error(payload.error||"Could not read maintenance status.");
+   job=payload.job;
+   status.textContent=job.message||"Working...";
+   if(["completed","completed_with_errors","failed","cancelled"].includes(job.status))break;
+  }
+  if(!job||!["completed","completed_with_errors","failed","cancelled"].includes(job.status))throw new Error("The operation is taking longer than expected. Check the Downloads page for its status.");
+  if(job.status==="failed")throw new Error(job.error||"Library maintenance failed.");
+  const result=job.result||{};
+  if(action==="check"){
+   status.textContent=(result.checked_entries??0)+" LoRA(s) checked; "+(result.healthy_entries??0)+" healthy; "+(result.issue_count??0)+" issue(s).";
+  }else{
+   status.textContent=(result.updated_entries??0)+" updated; "+(result.skipped_entries??0)+" skipped (external folders); "+(result.failed_entries??0)+" failed.";
+   if(result.updated_entries)setTimeout(()=>window.location.reload(),1800);
+  }
+  if(job.status==="completed_with_errors"&&action==="check"&&result.error)status.textContent+=" "+result.error;
+ }catch(error){
+  status.textContent="ERROR: "+error.message;
+ }finally{
+  buttons.forEach(item=>item.disabled=false);
+  button.textContent=oldText;
+ }
+}
+document.getElementById("health-check-button").addEventListener("click",event=>runLibraryWideMaintenance("check",event.currentTarget));
+document.getElementById("health-repair-all-button").addEventListener("click",event=>runLibraryWideMaintenance("update",event.currentTarget));
 
 // Civitai API key management. The saved key is never loaded into the browser.
 const apiKeyInput=document.getElementById("api-key-input");
