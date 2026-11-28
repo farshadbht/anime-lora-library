@@ -877,7 +877,7 @@ async function copyCheckpointToFolder(button) {{
         if (!response.ok || !result.success) {{
             throw new Error(result.error || "Could not copy the SafeTensors file.");
         }}
-        alert(result.message + "\\nDestination: " + result.destination);
+        alert(result.message + "\\nFiles: " + (result.copied || []).join(", ") + "\\nDestination: " + result.destination);
         button.textContent = "Copied!";
     }} catch (error) {{
         alert(error.message || "Could not copy the SafeTensors file.");
