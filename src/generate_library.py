@@ -288,6 +288,11 @@ def generate():
                         {valid_count}
                     </span>
                 </summary>
+                <div class="category-maintenance-toolbar">
+                    <button type="button" data-category-maintenance="check">Check Health for All</button>
+                    <button type="button" class="update" data-category-maintenance="update">Repair / Update All</button>
+                    <span class="category-maintenance-status" aria-live="polite">Actions apply only to this category.</span>
+                </div>
 
                 <div class="table-scroll">
                 <div class="column-headings">
@@ -688,12 +693,6 @@ footer {
         <section class="view-section" id="view-characters">
           <h2 class="overview-heading">Character collection</h2>
           <div class="inventory-toolbar"><input type="search" id="inventory-search" placeholder="Search characters, franchises, or folders..."><select id="inventory-franchise"><option value="">All franchises</option></select></div>
-          <div class="library-maintenance" id="library-maintenance-toolbar">
-            <div><strong>LoRA health &amp; updates</strong><span>Run a health check or repair/update across the entire library.</span></div>
-            <button type="button" id="library-check-all">Check Health for All</button>
-            <button type="button" id="library-update-all" class="update">Repair / Update All</button>
-            <div id="library-maintenance-status" aria-live="polite">No bulk maintenance has been run.</div>
-          </div>
           <div class="bulk-toolbar"><span id="bulk-selection-count">0 selected</span><input id="bulk-target-franchise" type="text" placeholder="Move selected to franchise..."><select id="bulk-target-type"><option value="">Choose type if new...</option>__FRANCHISE_TYPE_OPTIONS__</select><button class="move-button" id="bulk-move-button" type="button" disabled>Move Selected</button></div>
           <div class="inventory-grid" id="inventory-grid"></div><div class="inventory-pagination" id="inventory-pagination"></div>
           <section class="panel remove-panel" style="margin-top:18px">
@@ -1710,6 +1709,17 @@ main {{
     border-color: #a77bea;
 }}
 
+.category-maintenance-toolbar {{
+    display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+    padding:9px 12px;background:#25232e;border-bottom:1px solid #383842;
+}}
+.category-maintenance-toolbar button {{
+    border:1px solid #55476a;background:#30283d;color:#e4d5f5;
+    border-radius:5px;padding:6px 9px;font-size:10px;cursor:pointer;
+}}
+.category-maintenance-toolbar button.update {{background:#347e75;border-color:#347e75;color:white;}}
+.category-maintenance-toolbar button:disabled {{opacity:.55;cursor:wait;}}
+.category-maintenance-status {{color:#999;font-size:10px;white-space:pre-wrap;}}
 .anime-section {{
     margin-bottom: 7px;
     background: #22222b;
@@ -2539,13 +2549,24 @@ async function runMaintenance(action, entryId, button, statusElement, entryIds) 
         if (button) {{ button.disabled = false; button.textContent = oldText; }}
     }}
 }}
-const globalHealthButton = document.getElementById("library-check-all");
-const globalUpdateButton = document.getElementById("library-update-all");
-const globalMaintenanceStatus = document.getElementById("library-maintenance-status");
-if (globalHealthButton) globalHealthButton.addEventListener("click", () =>
-    runMaintenance("check", null, globalHealthButton, globalMaintenanceStatus));
-if (globalUpdateButton) globalUpdateButton.addEventListener("click", () =>
-    runMaintenance("update", null, globalUpdateButton, globalMaintenanceStatus));
+document.querySelectorAll(".anime-section").forEach(section => {
+    const toolbar = section.querySelector(".category-maintenance-toolbar");
+    if (!toolbar) return;
+    toolbar.addEventListener("click", event => {
+        const button = event.target.closest("[data-category-maintenance]");
+        if (!button) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const entryIds = Array.from(section.querySelectorAll(".character-row"))
+            .map(row => row.dataset.character).filter(Boolean);
+        const status = toolbar.querySelector(".category-maintenance-status");
+        if (!entryIds.length) {
+            status.textContent = "No LoRAs are available in this category.";
+            return;
+        }
+        runMaintenance(button.dataset.categoryMaintenance, null, button, status, entryIds);
+    });
+});
 const libraryStateKey = "anime-lora-library-return-state";
 const columnWidthKey = "anime-lora-library-column-widths";
 let activeLibrarySort = {{ column: "", direction: "asc" }};
