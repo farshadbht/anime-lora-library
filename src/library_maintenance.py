@@ -224,7 +224,7 @@ def scan_entry(entry, franchise, downloads, api=None, check_remote=True):
     return result
 
 
-def scan_library(library_path, downloads, settings_path, entry_id=None, check_remote=True):
+def scan_library(library_path, downloads, settings_path, entry_id=None, entry_ids=None, check_remote=True):
     library = _read_json(library_path, {"anime": []})
     settings = _read_json(settings_path, {}) or {}
     api = None
@@ -233,10 +233,13 @@ def scan_library(library_path, downloads, settings_path, entry_id=None, check_re
             (settings.get("content_preferences") or {}).get("mature_content_enabled") is True
         ))
     results = []
+    requested_ids = {str(value) for value in (entry_ids or []) if value not in (None, "")}
+    if entry_id not in (None, ""):
+        requested_ids.add(str(entry_id))
     for franchise in library.get("anime", []):
         for entry in franchise.get("characters", []):
             key = str(entry.get("id") or entry.get("folder") or "")
-            if entry_id is not None and key != str(entry_id):
+            if requested_ids and key not in requested_ids:
                 continue
             try:
                 results.append(scan_entry(entry, franchise, downloads, api, check_remote))
