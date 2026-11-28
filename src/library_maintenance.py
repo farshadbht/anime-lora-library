@@ -224,7 +224,7 @@ def scan_entry(entry, franchise, downloads, api=None, check_remote=True):
     return result
 
 
-def scan_library(library_path, downloads, settings_path, entry_id=None, entry_ids=None, check_remote=True):
+def scan_library(library_path, downloads, settings_path, entry_id=None, check_remote=True, entry_ids=None):
     library = _read_json(library_path, {"anime": []})
     settings = _read_json(settings_path, {}) or {}
     api = None
