@@ -2473,6 +2473,7 @@ async function runMaintenance(action, entryId, button, statusElement, entryIds) 
             const results = result.results || [];
             const failed = results.filter(item => !item.success);
             const summary = (result.updated_entries || 0) + " updated; " +
+                (result.skipped_entries || 0) + " skipped (external folders); " +
                 (result.failed_entries || 0) + " failed.";
             const details = failed.slice(0, 8).map(item =>
                 (item.name || item.entry_id || "LoRA") + ": " + (item.error || (item.errors || []).join("; "))
