@@ -934,7 +934,7 @@ storageButton.addEventListener("click",async()=>{
 
 // Read-only library health scan
 function healthIssueLabel(issue) {{
- return String(issue||"issue").replaceAll("_"," ").replace(/\b\w/g,letter=>letter.toUpperCase());
+ return String(issue||"issue").replaceAll("_"," ").split(" ").map(word=>word.charAt(0).toUpperCase()+word.slice(1)).join(" ");
 }}
 function renderHealthReport(result) {{
  const status=document.getElementById("health-status"),list=document.getElementById("health-issues"),issues=result.issues||[];
