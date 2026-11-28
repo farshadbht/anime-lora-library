@@ -171,7 +171,7 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 <main>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
 <section class="panel"><h2>Images</h2><div class="gallery">__IMAGES__</div></section>
-<section class="overview">
+<section class="overview" data-layout-position="after-gallery">
 <section class="panel"><h2>Model Description</h2><div class="description">__DESCRIPTION__</div></section>
 <section class="panel"><h2>Model Details</h2>__DETAILS__</section>
 </section>
