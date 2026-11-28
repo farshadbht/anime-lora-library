@@ -1436,5 +1436,37 @@ class DetailedLibraryHealthTests(unittest.TestCase):
             ))
 
 
+class FilteredLibraryHealthTests(unittest.TestCase):
+    def test_health_check_can_target_one_lora_without_mixing_other_entries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / "downloads"
+            downloads.mkdir()
+            library_path = root / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{
+                    "name": "Fixture Franchise",
+                    "characters": [
+                        {"id": "entry-one", "name": "Broken One", "folder": "missing-one"},
+                        {"id": "entry-two", "name": "Broken Two", "folder": "missing-two"}
+                    ]
+                }]
+            }), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path)
+            ):
+                result = library_server_module.library_health_check("entry-one")
+
+            self.assertEqual(result["checked_entries"], 1)
+            self.assertTrue(result["issues"])
+            self.assertEqual(
+                {item["entry_id"] for item in result["issues"]},
+                {"entry-one"}
+            )
+            self.assertTrue(all(item["name"] == "Broken One" for item in result["issues"]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
