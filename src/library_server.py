@@ -210,7 +210,7 @@ def refresh_offline_pages():
                         or 'fetch("/select-destination-folder"' not in page_html
                         or 'fetch("/app-settings")' not in page_html
                         or "settings.comfyui_lora_directory" not in page_html
-                        or 'data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1"' not in page_html):
+                        or 'data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1" data-comfyui-remove="tracked-v1"' not in page_html):
                         generate_external_model_page(entry, page_path)
                         refreshed += 1
                 continue
@@ -236,7 +236,7 @@ def refresh_offline_pages():
                         and 'fetch("/select-destination-folder"' in cached_html
                         and 'fetch("/app-settings")' in cached_html
                         and "settings.comfyui_lora_directory" in cached_html
-                        and 'data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1"' in cached_html
+                        and 'data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1" data-comfyui-remove="tracked-v1"' in cached_html
                     ):
                         continue
                 generate_offline_site(
@@ -283,7 +283,7 @@ def refresh_offline_pages():
                     and 'class="details-table"' in page_html
                     and 'class="trigger-entries"' in page_html
                     and 'fetch("/select-destination-folder"' in page_html
-                    and 'data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1"' in page_html
+                    and 'data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1" data-comfyui-remove="tracked-v1"' in page_html
                 ):
                     continue
 
@@ -315,7 +315,7 @@ def refresh_offline_pages():
         if ("open-folder-button" in page_html and "open-checkpoint-button" in page_html
                 and "copy-checkpoint-button" in page_html
                 and 'fetch("/select-destination-folder"' in page_html
-                and 'data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1"' in page_html):
+                and 'data-layout-position="after-gallery" data-trigger-style="purple-v1" data-image-layout="aligned-v1" data-comfyui-remove="tracked-v1"' in page_html):
             continue
         try:
             generate_offline_site(folder)
