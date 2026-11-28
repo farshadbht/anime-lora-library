@@ -1339,6 +1339,31 @@ def library_health_check():
                     if not resolved_checkpoint.is_file():
                         add_issue(entry, franchise, "missing_checkpoint", resolved_checkpoint)
 
+                # Include manifest-level checks so the Settings report also catches
+                # corrupt Safetensors headers, missing version files, and partial downloads.
+                deep_report = maintenance.scan_entry(
+                    entry, franchise, DOWNLOADS, api=None, check_remote=False
+                )
+                existing_issue_keys = {
+                    (item.get("issue"), item.get("path")) for item in issues
+                }
+                for problem in deep_report.get("issues", []):
+                    issue_name = problem.get("issue")
+                    if issue_name not in {
+                        "missing_model_file", "invalid_model_file",
+                        "incomplete_download", "file_scan_error"
+                    }:
+                        continue
+                    issue_path = problem.get("path")
+                    key = (issue_name, issue_path)
+                    if key in existing_issue_keys:
+                        continue
+                    add_issue(
+                        entry, franchise, issue_name, issue_path,
+                        problem.get("details")
+                    )
+                    existing_issue_keys.add(key)
+
             except (OSError, ValueError) as error:
                 add_issue(entry, franchise, "invalid_location", details=error)
 
