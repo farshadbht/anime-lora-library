@@ -190,8 +190,8 @@ def scan_library(library_path, downloads, settings_path, entry_id=None, check_re
     library = _read_json(library_path, {"anime": []})
     settings = _read_json(settings_path, {}) or {}
     api = None
-    if check_remote and str(settings.get("api_key") or "").strip():
-        api = CivitaiAPI(settings.get("api_key"), mature_content=(
+    if check_remote:
+        api = CivitaiAPI(settings.get("api_key") or None, mature_content=(
             (settings.get("content_preferences") or {}).get("mature_content_enabled") is True
         ))
     results = []
@@ -247,9 +247,12 @@ def update_entry(entry, franchise, downloads, settings, progress_callback=None, 
         if version_id is None:
             errors.append("Civitai returned a version without an ID.")
             continue
+        existing_record = records.get(str(version_id), {})
+        existing_folder = existing_record.get("folder") if isinstance(existing_record, dict) else None
         version_folder_name = f"{safe_name(version.get('name') or 'Version')} [{version_id}]"
-        version_folder = root / "Versions" / version_folder_name
+        version_folder = root / Path(existing_folder) if existing_folder else root / "Versions" / version_folder_name
         version_folder.mkdir(parents=True, exist_ok=True)
+        version_folder_name = version_folder.name
         files_folder = version_folder / "Files"
         files_folder.mkdir(parents=True, exist_ok=True)
         _write_json(version_folder / "VersionMetadata.json", version)
@@ -323,6 +326,6 @@ def update_entry(entry, franchise, downloads, settings, progress_callback=None, 
         "name": entry.get("name") or model.get("name"),
         "versions_refreshed": len(completed),
         "versions_preserved": len(records) - len(completed),
-        "files_downloaded": sum(len(item.get("files_downloaded", [])) for item in []),
+        "files_downloaded": 0,
         "errors": errors
     }
