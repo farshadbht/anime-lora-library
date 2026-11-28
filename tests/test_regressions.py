@@ -1322,5 +1322,71 @@ class SafeTensorsCopyTests(unittest.TestCase):
         self.assertIn("Leave this field empty for a fresh installation.", installer_source)
         self.assertNotIn("CreateInputDirPage", installer_source)
 
+class DetailedLibraryHealthTests(unittest.TestCase):
+    def test_settings_health_check_reports_category_model_and_corrupt_or_missing_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / "downloads"
+            model_root = downloads / "Fixture Character"
+            version_root = model_root / "Versions" / "v1 [101]"
+            files = version_root / "Files"
+            files.mkdir(parents=True)
+            (model_root / "index.html").write_text("<html></html>", encoding="utf-8")
+            (model_root / "Metadata.json").write_text(json.dumps({
+                "id": 55, "name": "Fixture Character"
+            }), encoding="utf-8")
+            (model_root / "ArchiveIndex.json").write_text(json.dumps({
+                "versions": [{
+                    "id": 101, "name": "v1",
+                    "folder": "Versions/v1 [101]"
+                }]
+            }), encoding="utf-8")
+            (version_root / "VersionMetadata.json").write_text(json.dumps({
+                "id": 101,
+                "files": [
+                    {"name": "corrupt.safetensors"},
+                    {"name": "missing.safetensors"}
+                ]
+            }), encoding="utf-8")
+            (files / "corrupt.safetensors").write_bytes(b"not a valid safetensors file")
+            library_path = root / "library.json"
+            library_path.write_text(json.dumps({
+                "anime": [{
+                    "name": "Fixture Franchise",
+                    "characters": [{
+                        "id": "fixture-entry",
+                        "name": "Fixture Character",
+                        "folder": "Fixture Character",
+                        "storage_type": "managed",
+                        "checkpoint_files": [
+                            "Versions/v1 [101]/Files/corrupt.safetensors",
+                            "Versions/v1 [101]/Files/missing.safetensors"
+                        ]
+                    }]
+                }]
+            }), encoding="utf-8")
+
+            with (
+                patch.object(library_server_module, "DOWNLOADS", downloads),
+                patch.object(library_server_module, "LIBRARY_PATH", library_path),
+                patch.object(library_server_module, "PAGE_CACHE_PATH", root / "page-cache")
+            ):
+                result = library_server_module.library_health_check()
+
+            problems = result["issues"]
+            self.assertTrue(any(
+                item["issue"] == "invalid_model_file"
+                and item["name"] == "Fixture Character"
+                and item["franchise"] == "Fixture Franchise"
+                for item in problems
+            ))
+            self.assertTrue(any(
+                item["issue"] == "missing_model_file"
+                and "missing.safetensors" in item.get("path", "")
+                and item["franchise"] == "Fixture Franchise"
+                for item in problems
+            ))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
