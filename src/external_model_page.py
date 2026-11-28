@@ -157,9 +157,9 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 .details-table th,.details-table td{padding:10px 8px;border-bottom:1px solid #383842;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 .details-table th{width:112px;color:#999;font-weight:500}
 .trigger-entries{display:flex;flex-direction:column;gap:7px}
-.trigger-entry{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 8px;border-radius:6px;background:#292934}
+.trigger-entry{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 8px;border-radius:7px;background:#49316b;color:#e4caff}
 .trigger-value{min-width:0;overflow-wrap:anywhere;line-height:1.5}
-.trigger-entry button,.copy-all-trigger{flex:0 0 auto;background:#49316b;color:#fff;border:0;border-radius:5px;padding:5px 9px;cursor:pointer;font-size:10px}
+.trigger-entry button,.copy-all-trigger{flex:0 0 auto;background:#68449a;color:#fff;border:0;border-radius:5px;padding:5px 9px;cursor:pointer;font-size:10px}
 .copy-all-trigger{margin-top:8px}
 @media(max-width:900px){.overview{grid-template-columns:1fr}}
 </style></head><body>
@@ -171,7 +171,7 @@ li:last-child{border:0}.gallery{display:grid;grid-template-columns:repeat(auto-f
 <main>
 <section class="panel"><h2>Checkpoint files</h2><ul>__FILES__</ul></section>
 <section class="panel"><h2>Images</h2><div class="gallery">__IMAGES__</div></section>
-<section class="overview" data-layout-position="after-gallery">
+<section class="overview" data-layout-position="after-gallery" data-trigger-style="purple-v1">
 <section class="panel"><h2>Model Description</h2><div class="description">__DESCRIPTION__</div></section>
 <section class="panel"><h2>Model Details</h2>__DETAILS__</section>
 </section>
