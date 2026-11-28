@@ -179,7 +179,17 @@ def generate():
                 " / ".join(checkpoints) if checkpoints else "Unknown"
             )
             stats = metadata.get("stats") if isinstance(metadata.get("stats"), dict) else {}
-            published_at = str(metadata.get("publishedAt") or "")
+            model_versions = metadata.get("modelVersions") if isinstance(metadata.get("modelVersions"), list) else []
+            latest_version = next(
+                (item for item in model_versions if isinstance(item, dict)), {}
+            )
+            published_at = str(
+                metadata.get("publishedAt")
+                or metadata.get("createdAt")
+                or latest_version.get("publishedAt")
+                or latest_version.get("createdAt")
+                or ""
+            )
             published_text = published_at[:10] if published_at else "Unknown"
             download_count = int(stats.get("downloadCount") or 0)
             like_count = int(stats.get("thumbsUpCount") or stats.get("likes") or 0)
