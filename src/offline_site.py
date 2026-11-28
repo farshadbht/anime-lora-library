@@ -483,9 +483,9 @@ main {{
 .hash-value {{ display:flex; align-items:flex-start; gap:8px; justify-content:space-between; }}
 .hash-value code {{ overflow-wrap:anywhere; color:#ccc; font-size:10px; }}
 .trigger-entries {{ display:flex; flex-direction:column; gap:7px; }}
-.trigger-entry {{ display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:7px 8px; border-radius:6px; background:#292934; }}
+.trigger-entry {{ display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:7px 8px; border-radius:7px; background:#49316b; color:#e4caff; }}
 .trigger-value {{ min-width:0; overflow-wrap:anywhere; line-height:1.5; }}
-.copy-small,.copy-all-trigger {{ flex:0 0 auto; background:#49316b; color:#fff; border:0; border-radius:5px; padding:5px 9px; cursor:pointer; font-size:10px; }}
+.copy-small,.copy-all-trigger {{ flex:0 0 auto; background:#68449a; color:#fff; border:0; border-radius:5px; padding:5px 9px; cursor:pointer; font-size:10px; }}
 .copy-all-trigger {{ margin-top:8px; }}
 .version-details-source {{ display:none; }}
 @media (max-width: 900px) {{
@@ -717,7 +717,7 @@ footer {{
 
     {''.join(gallery_html)}
 
-    <section class="model-overview" data-layout-position="after-gallery">
+    <section class="model-overview" data-layout-position="after-gallery" data-trigger-style="purple-v1">
         <section class="panel description-panel">
             <h2>Model Description</h2>
             <div class="description">{description}</div>
