@@ -1773,6 +1773,102 @@ def open_archive_folder(folder_name="", entry_id=None, target_kind="model", vers
     return {"success": True}
 
 
+COMFYUI_COPY_MANIFEST = ".anime_lora_library_copies.json"
+
+
+def _load_comfyui_copy_manifest(destination_path):
+    manifest_path = destination_path / COMFYUI_COPY_MANIFEST
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise ValueError(
+            "The ComfyUI copy tracking file is unreadable. No files were removed."
+        ) from None
+    if not isinstance(payload, dict):
+        raise ValueError("The ComfyUI copy tracking file is invalid. No files were removed.")
+    return payload
+
+
+def _save_comfyui_copy_manifest(destination_path, manifest):
+    manifest_path = destination_path / COMFYUI_COPY_MANIFEST
+    temporary_path = manifest_path.with_name(manifest_path.name + ".tmp")
+    temporary_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    temporary_path.replace(manifest_path)
+
+
+def remove_safetensors_from_comfyui(entry_id, destination=""):
+    """Remove only checkpoint copies previously recorded by this application."""
+    if not isinstance(destination, str) or not destination.strip():
+        settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        destination = str(settings.get("comfyui_lora_directory") or "").strip()
+    if not destination:
+        raise ValueError("Set your ComfyUI LoRA folder in Settings first.")
+
+    destination_path = Path(destination.strip().strip('"').strip("'")).expanduser()
+    try:
+        destination_path = destination_path.resolve(strict=True)
+    except OSError:
+        raise ValueError("The configured ComfyUI folder does not exist.") from None
+    if not destination_path.is_dir():
+        raise ValueError("The configured ComfyUI path is not a folder.")
+
+    entry = _find_library_entry(entry_id)
+    if entry is None:
+        raise ValueError("The selected LoRA is no longer registered in the library.")
+
+    manifest = _load_comfyui_copy_manifest(destination_path)
+    entry_key = str(entry_id)
+    record = manifest.get(entry_key)
+    if not isinstance(record, dict):
+        raise ValueError(
+            "No app-tracked ComfyUI copies were found for this LoRA in the configured folder. "
+            "Only files copied by this app version can be safely removed."
+        )
+
+    tracked_names = record.get("files", [])
+    if not isinstance(tracked_names, list):
+        raise ValueError("The tracking record for this LoRA is invalid. No files were removed.")
+
+    removed = []
+    missing = []
+    for filename in dict.fromkeys(tracked_names):
+        if not isinstance(filename, str) or not filename or Path(filename).name != filename:
+            continue
+        if Path(filename).suffix.casefold() != ".safetensors":
+            continue
+        target = (destination_path / filename).resolve(strict=False)
+        if target.parent != destination_path:
+            continue
+        try:
+            if target.is_file():
+                target.unlink()
+                removed.append(filename)
+            else:
+                missing.append(filename)
+        except OSError as error:
+            raise RuntimeError(
+                f"Could not remove '{filename}': {error}. Remaining tracking data was preserved."
+            ) from None
+
+    manifest.pop(entry_key, None)
+    _save_comfyui_copy_manifest(destination_path, manifest)
+    return {
+        "success": True,
+        "removed": removed,
+        "missing": missing,
+        "destination": str(destination_path),
+        "message": (
+            f"Removed {len(removed)} ComfyUI checkpoint copy/copies."
+            if removed else "No tracked checkpoint files were present to remove."
+        )
+    }
+
+
 def copy_safetensors_to_folder(entry_id, destination, version_id=None):
     """Copy the selected LoRA version's SafeTensors files without modifying originals."""
     if not isinstance(destination, str) or not destination.strip():
@@ -1839,6 +1935,15 @@ def copy_safetensors_to_folder(entry_id, destination, version_id=None):
     character_name = entry.get("name") or metadata.get("name") or entry_root.name
 
     # Preflight every destination before copying anything. Never overwrite user files.
+    manifest = _load_comfyui_copy_manifest(destination_path)
+    entry_key = str(entry_id)
+    entry_record = manifest.get(entry_key)
+    if not isinstance(entry_record, dict):
+        entry_record = {"name": str(entry.get("name") or entry_root.name), "files": []}
+    tracked_names = set(
+        name for name in entry_record.get("files", [])
+        if isinstance(name, str)
+    )
     targets = []
     seen_names = set()
     already_present = []
@@ -1883,16 +1988,35 @@ def copy_safetensors_to_folder(entry_id, destination, version_id=None):
             pass
 
         if target.exists():
+            if target.name in tracked_names and target.is_file():
+                already_present.append(target.name)
+                continue
             raise FileExistsError(
-                f"'{target.name}' already exists in the destination. "
-                "No files were overwritten; rename or move the existing file first."
+                f"'{target.name}' already exists in the destination and is not tracked "
+                "as a copy of this LoRA. No files were overwritten."
             )
         targets.append((source, target))
 
     copied = []
-    for source, target in targets:
-        shutil.copy2(source, target)
-        copied.append(target.name)
+    try:
+        for source, target in targets:
+            shutil.copy2(source, target)
+            copied.append(target.name)
+        recorded_names = list(dict.fromkeys(
+            list(tracked_names) + copied + already_present
+        ))
+        manifest[entry_key] = {
+            "name": str(entry.get("name") or character_name),
+            "files": recorded_names
+        }
+        _save_comfyui_copy_manifest(destination_path, manifest)
+    except Exception:
+        for filename in copied:
+            try:
+                (destination_path / filename).unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
 
     return {
         "success": True,
@@ -2200,6 +2324,7 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             "/move-character",
             "/open-folder",
             "/copy-checkpoint",
+            "/remove-comfyui-copy",
             "/select-destination-folder",
             "/scan-import",
             "/import-models",
@@ -2234,6 +2359,10 @@ class LibraryHandler(SimpleHTTPRequestHandler):
                     data.get("entry_id"),
                     data.get("destination", ""),
                     data.get("version_id")
+                )
+            elif route == "/remove-comfyui-copy":
+                result = remove_safetensors_from_comfyui(
+                    data.get("entry_id"), data.get("destination", "")
                 )
             elif route == "/scan-import":
                 result = scan_external_models(data.get("folder", ""))
