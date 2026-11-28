@@ -1213,7 +1213,14 @@ def run_library_maintenance(action, entry_id=None, progress_callback=None, downl
             })
         try:
             if entry.get("storage_type") == "external":
-                raise ValueError("External folders are checked locally but are not modified by Civitai updates.")
+                results.append({
+                    "entry_id": str(entry.get("id") or entry.get("folder") or ""),
+                    "name": entry.get("name") or entry.get("folder"),
+                    "success": True,
+                    "skipped": True,
+                    "message": "External folders are checked locally but are not modified by Civitai updates."
+                })
+                continue
             result = maintenance.update_entry(
                 entry, franchise, DOWNLOADS, settings,
                 progress_callback=progress_callback,
@@ -1243,9 +1250,12 @@ def run_library_maintenance(action, entry_id=None, progress_callback=None, downl
     )
     generate()
     failed = sum(not item.get("success") for item in results)
+    skipped = sum(bool(item.get("skipped")) for item in results)
+    updated = sum(bool(item.get("success")) and not item.get("skipped") for item in results)
     return {
         "success": failed == 0,
-        "updated_entries": len(results) - failed,
+        "updated_entries": updated,
+        "skipped_entries": skipped,
         "failed_entries": failed,
         "results": results
     }
