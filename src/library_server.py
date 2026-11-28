@@ -1170,7 +1170,7 @@ def import_external_models(folder, candidate_keys, anime_name, franchise_type=No
 
 
 
-def run_library_maintenance(action, entry_id=None, progress_callback=None, download_control=None):
+def run_library_maintenance(action, entry_id=None, entry_ids=None, progress_callback=None, download_control=None):
     """Background worker for the main-page library health and repair controls."""
     action = str(action or "").strip().lower()
     if action not in {"check", "update"}:
@@ -1178,7 +1178,7 @@ def run_library_maintenance(action, entry_id=None, progress_callback=None, downl
     if action == "check":
         result = maintenance.scan_library(
             LIBRARY_PATH, DOWNLOADS, SETTINGS_PATH,
-            entry_id=entry_id, check_remote=True
+            entry_id=entry_id, entry_ids=entry_ids, check_remote=True
         )
         if download_control:
             download_control.checkpoint()
@@ -1187,12 +1187,18 @@ def run_library_maintenance(action, entry_id=None, progress_callback=None, downl
     library = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
     settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
     selected = []
+    requested_ids = {
+        str(value) for value in (entry_ids or [])
+        if value not in (None, "")
+    }
+    if entry_id not in (None, ""):
+        requested_ids.add(str(entry_id))
     for franchise in library.get("anime", []):
         for entry in franchise.get("characters", []):
             key = str(entry.get("id") or entry.get("folder") or "")
-            if entry_id is None or key == str(entry_id):
+            if not requested_ids or key in requested_ids:
                 selected.append((entry, franchise))
-    if entry_id is not None and not selected:
+    if requested_ids and len(selected) != len(requested_ids):
         raise ValueError("The selected LoRA is no longer registered in the library.")
 
     results = []
@@ -1784,30 +1790,58 @@ def copy_safetensors_to_folder(entry_id, destination, version_id=None):
             raise ValueError(f"No .safetensors file was found for version {version_id}.")
         raise ValueError("No .safetensors files were found for this LoRA.")
 
+    # Give ComfyUI-friendly names while preserving the original archive files.
+    metadata = {}
+    try:
+        loaded = json.loads((entry_root / "Metadata.json").read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            metadata = loaded
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        metadata = {}
+    creator = metadata.get("creator") or {}
+    creator_name = (
+        creator.get("username") if isinstance(creator, dict) else str(creator)
+    ) or "Unknown Creator"
+    character_name = entry.get("name") or metadata.get("name") or entry_root.name
+
     # Preflight every destination before copying anything. Never overwrite user files.
     targets = []
     seen_names = set()
     already_present = []
-    for source in selected_files:
-        target = destination_path / source.name
-        name_key = source.name.casefold()
-        if name_key in seen_names:
-            raise ValueError(
-                "More than one selected checkpoint has the same filename. "
-                "Choose a version containing uniquely named files."
+    for index, source in enumerate(selected_files, 1):
+        version_folder = source.parent.parent
+        version_metadata = {}
+        try:
+            loaded = json.loads(
+                (version_folder / "VersionMetadata.json").read_text(encoding="utf-8")
             )
-        seen_names.add(name_key)
+            if isinstance(loaded, dict):
+                version_metadata = loaded
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            version_metadata = {}
+        version_name = str(version_metadata.get("name") or version_folder.name).strip()
+        base_name = safe_name(
+            f"{character_name} - {creator_name} - {version_name or 'Version'}",
+            max_length=150
+        )
+        if len(selected_files) > 1:
+            base_name = safe_name(f"{base_name} - {source.stem}", max_length=170)
+        target_name = f"{base_name}{source.suffix.lower()}"
+        if target_name.casefold() in seen_names:
+            target_name = f"{base_name} - {index}{source.suffix.lower()}"
+        seen_names.add(target_name.casefold())
+        target = destination_path / target_name
 
         try:
             if target.resolve(strict=True) == source:
-                already_present.append(source.name)
+                already_present.append(target.name)
                 continue
         except OSError:
             pass
 
         if target.exists():
             raise FileExistsError(
-                f"'{source.name}' already exists in the destination. "
+                f"'{target.name}' already exists in the destination. "
                 "No files were overwritten; rename or move the existing file first."
             )
         targets.append((source, target))
@@ -2176,7 +2210,8 @@ class LibraryHandler(SimpleHTTPRequestHandler):
             elif route == "/library-maintenance":
                 action = data.get("action", "check")
                 job_id = DOWNLOAD_JOBS.submit(
-                    run_library_maintenance, action, data.get("entry_id")
+                    run_library_maintenance, action,
+                    data.get("entry_id"), data.get("entry_ids")
                 )
                 result = {"success": True, "job_id": job_id, "message": "Library maintenance job queued."}
             elif route == "/edit-franchise":
