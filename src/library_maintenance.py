@@ -238,7 +238,7 @@ def scan_library(library_path, downloads, settings_path, entry_id=None, check_re
         requested_ids.add(str(entry_id))
     for franchise in library.get("anime", []):
         for entry in franchise.get("characters", []):
-            key = str(entry.get("id") or entry.get("folder") or "")
+            key = str(entry.get("id") or entry.get("folder") or entry.get("name") or "")
             if requested_ids and key not in requested_ids:
                 continue
             try:
