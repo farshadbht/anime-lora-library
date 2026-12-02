@@ -1282,7 +1282,11 @@ function renderMultilingualFeedback(ml, isSearching, selectedLabels) {
   if (ml.identifiedCharacter || ml.identifiedFranchise) {
     const idSpan = document.createElement('span');
     const parts = [ml.identifiedCharacter, ml.identifiedFranchise].filter(Boolean).join(' · ');
-    const badge = ml.fromCache ? ' (Cached)' : ' (AI Verified)';
+    const badge = ml.fromCache
+      ? ' (Cached)'
+      : ml.researchProvider === 'gemini_ai'
+        ? ' (AI Verified)'
+        : ' (Smart DB Lookup)';
     idSpan.textContent = 'Identified: ' + parts + badge;
     head.appendChild(idSpan);
   }
@@ -1301,7 +1305,7 @@ function renderMultilingualFeedback(ml, isSearching, selectedLabels) {
       } else if (lb.verified && lb.officialName) {
         chip.textContent = labelPrefix + lb.officialName;
       } else {
-        chip.textContent = labelPrefix + (lb.code === 'en' ? 'Original query' : 'Unverified');
+        chip.textContent = labelPrefix + (lb.code === 'en' ? 'Original query' : 'Not matched');
       }
       termsRow.appendChild(chip);
     }

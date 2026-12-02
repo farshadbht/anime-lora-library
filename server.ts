@@ -53,16 +53,51 @@ import {
   updateStorageDirectory,
 } from "./src/libraryService.js";
 import { isSubPath, resolveEntryStoragePath } from "./src/libraryStorage.js";
-import { isCompiledBinary } from "./src/runtimePaths.js";
+import { isCompiledBinary, resolveProjectAndDataRoots } from "./src/runtimePaths.js";
 import { handleWindowsLifecycleIfNeeded, launchDesktopWindow } from "./src/windowsDesktop.js";
 import { renderLibraryView } from "./src/views/libraryView.js";
 import { renderLoraDetailView } from "./src/views/loraDetailView.js";
 import { renderManageView } from "./src/views/manageView.js";
 
+function loadLocalEnvFiles(): void {
+  const { projectRoot, dataRoot } = resolveProjectAndDataRoots();
+  const candidates = [
+    path.join(dataRoot, ".env"),
+    path.join(dataRoot, "config", ".env"),
+    path.join(projectRoot, ".env"),
+  ];
+  for (const envPath of candidates) {
+    try {
+      if (!fs.existsSync(envPath) || !fs.statSync(envPath).isFile()) continue;
+      const lines = fs.readFileSync(envPath, "utf-8").split(/\r?\n/);
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#")) continue;
+        const eqIdx = line.indexOf("=");
+        if (eqIdx <= 0) continue;
+        const key = line.slice(0, eqIdx).trim();
+        let val = line.slice(eqIdx + 1).trim();
+        if (
+          (val.startsWith('"') && val.endsWith('"')) ||
+          (val.startsWith("'") && val.endsWith("'"))
+        ) {
+          val = val.slice(1, -1);
+        }
+        if (key && process.env[key] === undefined && val) {
+          process.env[key] = val;
+        }
+      }
+    } catch {
+      // ignore unreadable optional .env
+    }
+  }
+}
+
 if (handleWindowsLifecycleIfNeeded()) {
   // Handled installer/uninstaller GUI flow and exited
 }
 
+loadLocalEnvFiles();
 initializeData();
 generateLibrary();
 

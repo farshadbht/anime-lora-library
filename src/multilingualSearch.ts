@@ -61,6 +61,7 @@ export interface CharacterResearchRecord {
   franchiseName: string | null;
   entityType: "character" | "franchise" | "style" | "concept" | "unknown";
   confidence: "high" | "medium" | "low" | "unverified";
+  provider?: "gemini_ai" | "public_db";
   sources: ResearchSourceRef[];
   lastVerifiedAt: string;
   languages: Record<SearchLanguageCode, LanguageVariantRecord>;
@@ -74,6 +75,9 @@ interface MultilingualCacheFile {
 
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const GEMINI_RESEARCH_MODEL = "gemini-4-hydrogen";
+const PUBLIC_DB_USER_AGENT =
+  "AnimeLoRALibrary/1.0 (https://github.com/anime-lora-library)";
+const PUBLIC_DB_TIMEOUT_MS = 8500;
 
 export function normalizeSearchPreferences(raw: unknown): SearchPreferences {
   const input = raw && typeof raw === "object" ? (raw as Record<string, any>) : {};
@@ -324,7 +328,8 @@ function extractJsonObject(text: string): Record<string, any> | null {
 function buildResearchRecord(
   query: string,
   parsed: Record<string, any>,
-  groundingSources: ResearchSourceRef[]
+  groundingSources: ResearchSourceRef[],
+  provider: "gemini_ai" | "public_db"
 ): CharacterResearchRecord {
   const langsObj =
     parsed.languages && typeof parsed.languages === "object"
@@ -376,6 +381,7 @@ function buildResearchRecord(
         : null,
     entityType,
     confidence: normalizeConfidence(parsed.confidence),
+    provider,
     sources: mergedSources,
     lastVerifiedAt: new Date().toISOString(),
     languages: {
@@ -385,6 +391,1288 @@ function buildResearchRecord(
       zh_hant: sanitizeVariant(langsObj.zh_hant),
     },
   };
+}
+
+// ── FREE PUBLIC MULTI-DATABASE CHARACTER RESEARCH (ZERO API KEY NEEDED) ──────
+
+const QUERY_STOPWORDS = new Set([
+  "the",
+  "of",
+  "in",
+  "a",
+  "an",
+  "and",
+  "or",
+  "to",
+  "from",
+  "by",
+  "for",
+  "on",
+  "no",
+  "wa",
+  "ga",
+  "ni",
+  "lora",
+  "il",
+  "sdxl",
+  "pony",
+]);
+
+function tokenizeForMatch(text: unknown): string[] {
+  return String(text ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !QUERY_STOPWORDS.has(t));
+}
+
+function tokenOverlapScore(queryTokens: string[], candidateText: unknown): number {
+  if (queryTokens.length === 0) return 0;
+  const norm = String(candidateText ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ");
+  if (!norm.trim()) return 0;
+  const candTokens = new Set(
+    norm
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 1)
+  );
+  let matched = 0;
+  for (const qt of queryTokens) {
+    if (candTokens.has(qt) || norm.includes(qt)) {
+      matched += 1;
+    }
+  }
+  return matched / queryTokens.length;
+}
+
+interface QuerySplitHypothesis {
+  charQuery: string;
+  franchiseQuery: string;
+  charTokens: string[];
+  franchiseTokens: string[];
+}
+
+function buildQueryHypotheses(query: string): {
+  trimmed: string;
+  allTokens: string[];
+  hypotheses: QuerySplitHypothesis[];
+  charSearchTerms: string[];
+  franchiseSearchTerms: string[];
+} {
+  const trimmed = query.replace(/\s+/g, " ").trim();
+  const rawWords = trimmed.split(/\s+/).filter(Boolean);
+  const allTokens = tokenizeForMatch(trimmed);
+
+  const hypotheses: QuerySplitHypothesis[] = [
+    {
+      charQuery: trimmed,
+      franchiseQuery: "",
+      charTokens: allTokens,
+      franchiseTokens: [],
+    },
+  ];
+
+  // Forward splits: first k words as character, remaining words as franchise
+  // Example: "Alpha The Eminence in Shadow" -> ("Alpha", "The Eminence in Shadow")
+  for (const k of [1, 2, 3]) {
+    if (rawWords.length > k) {
+      const charPart = rawWords.slice(0, k).join(" ");
+      const franPart = rawWords.slice(k).join(" ");
+      const cToks = tokenizeForMatch(charPart);
+      const fToks = tokenizeForMatch(franPart);
+      if (cToks.length > 0 && fToks.length > 0) {
+        hypotheses.push({
+          charQuery: charPart,
+          franchiseQuery: franPart,
+          charTokens: cToks,
+          franchiseTokens: fToks,
+        });
+      }
+    }
+  }
+
+  // Reverse splits: first k words as franchise, remaining as character
+  // Example: "Genshin Impact Raiden Shogun" -> ("Raiden Shogun", "Genshin Impact")
+  for (const k of [1, 2]) {
+    if (rawWords.length > k) {
+      const franPart = rawWords.slice(0, k).join(" ");
+      const charPart = rawWords.slice(k).join(" ");
+      const cToks = tokenizeForMatch(charPart);
+      const fToks = tokenizeForMatch(franPart);
+      if (cToks.length > 0 && fToks.length > 0) {
+        hypotheses.push({
+          charQuery: charPart,
+          franchiseQuery: franPart,
+          charTokens: cToks,
+          franchiseTokens: fToks,
+        });
+      }
+    }
+  }
+
+  const charSearchTerms: string[] = [];
+  const seenChar = new Set<string>();
+  const addCharTerm = (s: string) => {
+    const clean = s.trim();
+    if (!clean) return;
+    const low = clean.toLowerCase();
+    if (seenChar.has(low)) return;
+    seenChar.add(low);
+    charSearchTerms.push(clean);
+  };
+
+  addCharTerm(trimmed);
+  for (const h of hypotheses) {
+    if (h.franchiseQuery) addCharTerm(h.charQuery);
+    if (charSearchTerms.length >= 4) break;
+  }
+
+  const franchiseSearchTerms: string[] = [];
+  const seenFran = new Set<string>();
+  const addFranTerm = (s: string) => {
+    const clean = s.trim();
+    if (!clean) return;
+    const low = clean.toLowerCase();
+    if (seenFran.has(low)) return;
+    seenFran.add(low);
+    franchiseSearchTerms.push(clean);
+  };
+  for (const h of hypotheses) {
+    if (h.franchiseQuery) addFranTerm(h.franchiseQuery);
+  }
+  addFranTerm(trimmed);
+
+  return {
+    trimmed,
+    allTokens,
+    hypotheses,
+    charSearchTerms: charSearchTerms.slice(0, 4),
+    franchiseSearchTerms: franchiseSearchTerms.slice(0, 3),
+  };
+}
+
+async function fetchJsonSafe<T = any>(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = PUBLIC_DB_TIMEOUT_MS
+): Promise<T | null> {
+  try {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has("User-Agent")) {
+      headers.set("User-Agent", PUBLIC_DB_USER_AGENT);
+    }
+    const res = await fetch(url, {
+      ...init,
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+interface AniListCandidateResult {
+  character: {
+    id: number;
+    siteUrl: string;
+    fullName: string | null;
+    nativeName: string | null;
+    alternatives: string[];
+    favourites: number;
+    matchedFranchise: {
+      english: string | null;
+      romaji: string | null;
+      native: string | null;
+      siteUrl: string | null;
+      synonyms: string[];
+    } | null;
+  } | null;
+  franchiseOnly: {
+    english: string | null;
+    romaji: string | null;
+    native: string | null;
+    siteUrl: string | null;
+    synonyms: string[];
+    popularity: number;
+  } | null;
+}
+
+async function queryAniListPublic(
+  charTerms: string[],
+  franchiseTerms: string[],
+  rawQuery: string,
+  hypotheses: QuerySplitHypothesis[]
+): Promise<AniListCandidateResult> {
+  const fields: string[] = [];
+  const uniqueCharTerms = charTerms.slice(0, 4);
+  const mediaSearchTerm = franchiseTerms[0] || rawQuery;
+
+  uniqueCharTerms.forEach((term, idx) => {
+    fields.push(`
+      c${idx}: Page(page: 1, perPage: 10) {
+        characters(search: ${JSON.stringify(term)}, sort: [SEARCH_MATCH, FAVOURITES_DESC]) {
+          id
+          siteUrl
+          favourites
+          name {
+            full
+            native
+            alternative
+          }
+          media(perPage: 8, sort: POPULARITY_DESC) {
+            nodes {
+              id
+              type
+              siteUrl
+              popularity
+              title {
+                english
+                romaji
+                native
+              }
+              synonyms
+            }
+          }
+        }
+      }
+    `);
+  });
+
+  if (mediaSearchTerm) {
+    fields.push(`
+      m0: Page(page: 1, perPage: 6) {
+        media(search: ${JSON.stringify(mediaSearchTerm)}, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
+          id
+          type
+          siteUrl
+          popularity
+          title {
+            english
+            romaji
+            native
+          }
+          synonyms
+        }
+      }
+    `);
+  }
+
+  const gql = `query { ${fields.join("\n")} }`;
+  const resp = await fetchJsonSafe<{ data?: Record<string, any> }>(
+    "https://graphql.anilist.co",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ query: gql }),
+    }
+  );
+
+  const data = resp?.data;
+  if (!data || typeof data !== "object") {
+    return { character: null, franchiseOnly: null };
+  }
+
+  const allCharNodes: any[] = [];
+  const seenCharIds = new Set<number>();
+  for (let idx = 0; idx < uniqueCharTerms.length; idx++) {
+    const pageChars = data[`c${idx}`]?.characters;
+    if (!Array.isArray(pageChars)) continue;
+    for (const ch of pageChars) {
+      if (!ch || typeof ch.id !== "number" || seenCharIds.has(ch.id)) continue;
+      seenCharIds.add(ch.id);
+      allCharNodes.push(ch);
+    }
+  }
+
+  const allQueryTokens = tokenizeForMatch(rawQuery);
+  let bestChar: AniListCandidateResult["character"] = null;
+  let bestCharScore = 0;
+
+  for (const ch of allCharNodes) {
+    const fullName = typeof ch.name?.full === "string" ? ch.name.full.trim() : null;
+    const nativeName =
+      typeof ch.name?.native === "string" ? ch.name.native.trim() : null;
+    const alts: string[] = Array.isArray(ch.name?.alternative)
+      ? ch.name.alternative.map((a: any) => String(a || "").trim()).filter(Boolean)
+      : [];
+    const mediaNodes: any[] = Array.isArray(ch.media?.nodes) ? ch.media.nodes : [];
+    const nameTexts = [fullName, nativeName, ...alts].filter(Boolean) as string[];
+    const favBonus = Math.log10(Math.max(10, Number(ch.favourites || 0)) + 10) * 6;
+
+    // Test every split hypothesis against (character names, linked media titles)
+    for (const hyp of hypotheses) {
+      let bestNameScore = 0;
+      for (const nt of nameTexts) {
+        const lowNt = nt.toLowerCase();
+        const lowCand = hyp.charQuery.toLowerCase();
+        if (lowNt === lowCand) {
+          bestNameScore = Math.max(bestNameScore, 100);
+        } else {
+          const ov = tokenOverlapScore(hyp.charTokens, nt);
+          if (ov > 0) {
+            bestNameScore = Math.max(bestNameScore, ov * 78);
+          }
+        }
+      }
+      if (bestNameScore < 40) continue;
+
+      let bestMediaScore = 0;
+      let bestMediaNode: any = mediaNodes[0] || null;
+
+      if (hyp.franchiseTokens.length > 0) {
+        for (const m of mediaNodes) {
+          const titles = [
+            m?.title?.english,
+            m?.title?.romaji,
+            m?.title?.native,
+            ...(Array.isArray(m?.synonyms) ? m.synonyms : []),
+          ].filter(Boolean) as string[];
+
+          let mScore = 0;
+          for (const t of titles) {
+            if (t.toLowerCase() === hyp.franchiseQuery.toLowerCase()) {
+              mScore = Math.max(mScore, 120);
+            } else {
+              const ov = tokenOverlapScore(hyp.franchiseTokens, t);
+              mScore = Math.max(mScore, ov * 100);
+            }
+          }
+          if (mScore > bestMediaScore) {
+            bestMediaScore = mScore;
+            bestMediaNode = m;
+          }
+        }
+      } else {
+        // Single-part query: prefer exact match + popularity
+        bestMediaScore = allQueryTokens.length <= 2 ? 40 : 0;
+      }
+
+      // Strongly penalize multi-word queries that have franchise context words which match NONE of the character's media
+      const hasFranchiseContext = hyp.franchiseTokens.length > 0;
+      const totalScore =
+        bestNameScore +
+        (hasFranchiseContext
+          ? bestMediaScore >= 40
+            ? bestMediaScore * 1.4
+            : -65
+          : bestMediaScore) +
+        favBonus;
+
+      if (totalScore > bestCharScore) {
+        bestCharScore = totalScore;
+        bestChar = {
+          id: ch.id,
+          siteUrl: String(ch.siteUrl || `https://anilist.co/character/${ch.id}`),
+          fullName,
+          nativeName,
+          alternatives: alts,
+          favourites: Number(ch.favourites || 0),
+          matchedFranchise: bestMediaNode
+            ? {
+                english: bestMediaNode.title?.english?.trim() || null,
+                romaji: bestMediaNode.title?.romaji?.trim() || null,
+                native: bestMediaNode.title?.native?.trim() || null,
+                siteUrl: bestMediaNode.siteUrl || null,
+                synonyms: Array.isArray(bestMediaNode.synonyms)
+                  ? bestMediaNode.synonyms.map((s: any) => String(s || "").trim()).filter(Boolean)
+                  : [],
+              }
+            : null,
+        };
+      }
+    }
+  }
+
+  if (bestCharScore < 85) {
+    bestChar = null;
+  }
+
+  let franchiseOnly: AniListCandidateResult["franchiseOnly"] = null;
+  const mediaList: any[] = Array.isArray(data.m0?.media) ? data.m0.media : [];
+  let bestFranScore = 0;
+  for (const m of mediaList) {
+    const titles = [
+      m?.title?.english,
+      m?.title?.romaji,
+      m?.title?.native,
+      ...(Array.isArray(m?.synonyms) ? m.synonyms : []),
+    ].filter(Boolean) as string[];
+    let score = 0;
+    for (const t of titles) {
+      if (t.toLowerCase() === rawQuery.toLowerCase()) {
+        score = Math.max(score, 120);
+      } else {
+        score = Math.max(score, tokenOverlapScore(allQueryTokens, t) * 95);
+      }
+    }
+    if (score >= 70 && score > bestFranScore) {
+      bestFranScore = score;
+      franchiseOnly = {
+        english: m?.title?.english?.trim() || null,
+        romaji: m?.title?.romaji?.trim() || null,
+        native: m?.title?.native?.trim() || null,
+        siteUrl: m?.siteUrl || null,
+        synonyms: Array.isArray(m?.synonyms)
+          ? m.synonyms.map((s: any) => String(s || "").trim()).filter(Boolean)
+          : [],
+        popularity: Number(m?.popularity || 0),
+      };
+    }
+  }
+
+  return { character: bestChar, franchiseOnly };
+}
+
+interface WikidataMatchResult {
+  qid: string;
+  url: string;
+  isCharacter: boolean;
+  isFranchise: boolean;
+  en: { officialName: string | null; aliases: string[] };
+  ja: { officialName: string | null; aliases: string[] };
+  zh_hans: { officialName: string | null; aliases: string[] };
+  zh_hant: { officialName: string | null; aliases: string[] };
+  zh_generic: { officialName: string | null; aliases: string[] };
+  franchiseHints: {
+    en: string | null;
+    ja: string | null;
+    zh_hans: string | null;
+    zh_hant: string | null;
+  };
+}
+
+function extractFranchiseFromWikidataDesc(ent: any): WikidataMatchResult["franchiseHints"] {
+  const enDesc = String(ent?.descriptions?.en?.value || "").trim();
+  const jaDesc = String(ent?.descriptions?.ja?.value || "").trim();
+  const zhHansDesc = String(
+    ent?.descriptions?.["zh-hans"]?.value ||
+      ent?.descriptions?.["zh-cn"]?.value ||
+      ""
+  ).trim();
+  const zhHantDesc = String(
+    ent?.descriptions?.["zh-hant"]?.value ||
+      ent?.descriptions?.["zh-tw"]?.value ||
+      ent?.descriptions?.["zh-hk"]?.value ||
+      ""
+  ).trim();
+  const zhDesc = String(ent?.descriptions?.zh?.value || "").trim();
+
+  const enMatch =
+    enDesc.match(/(?:character\s+(?:in|from|of)|protagonist\s+(?:in|of)|heroine\s+(?:in|of))\s+(.+)$/i);
+  const jaMatch = jaDesc.match(/[『「]([^』」]+)[』」]/);
+  const zhHansMatch = zhHansDesc.match(/[《『]([^》』]+)[》』]/);
+  const zhHantMatch = zhHantDesc.match(/[《『]([^》』]+)[》』]/);
+  const zhMatch = zhDesc.match(/[《『]([^》』]+)[》』]/);
+
+  return {
+    en: enMatch ? enMatch[1].trim() : null,
+    ja: jaMatch ? jaMatch[1].trim() : null,
+    zh_hans: zhHansMatch ? zhHansMatch[1].trim() : null,
+    zh_hant: zhHantMatch ? zhHantMatch[1].trim() : zhMatch ? zhMatch[1].trim() : null,
+  };
+}
+
+async function queryWikidataPublic(
+  searchTerms: string[],
+  hypotheses: QuerySplitHypothesis[],
+  rawQuery: string,
+  extraSearchTerm?: string | null
+): Promise<WikidataMatchResult | null> {
+  const queriesToRun: Array<{ term: string; lang: string }> = [];
+  const seenQ = new Set<string>();
+  const addWdq = (term: string, lang: string) => {
+    const clean = term.trim();
+    if (!clean) return;
+    const key = `${lang}:${clean.toLowerCase()}`;
+    if (seenQ.has(key)) return;
+    seenQ.add(key);
+    queriesToRun.push({ term: clean, lang });
+  };
+
+  for (const t of searchTerms.slice(0, 3)) {
+    const sc = detectQueryScript(t);
+    addWdq(t, sc.hasKana ? "ja" : sc.hasCjk ? "zh" : "en");
+  }
+  if (extraSearchTerm) {
+    const sc = detectQueryScript(extraSearchTerm);
+    addWdq(extraSearchTerm, sc.hasKana ? "ja" : sc.hasCjk ? "zh" : "en");
+  }
+
+  const searchPayloads = await Promise.all(
+    queriesToRun.map(({ term, lang }) => {
+      const params = new URLSearchParams({
+        action: "wbsearchentities",
+        search: term,
+        language: lang,
+        uselang: "en",
+        limit: "5",
+        format: "json",
+      });
+      return fetchJsonSafe<{ search?: any[] }>(
+        `https://www.wikidata.org/w/api.php?${params.toString()}`
+      );
+    })
+  );
+
+  const qids: string[] = [];
+  const seenIds = new Set<string>();
+  for (const payload of searchPayloads) {
+    for (const item of payload?.search || []) {
+      const id = String(item?.id || "").trim();
+      if (!/^Q\d+$/i.test(id) || seenIds.has(id)) continue;
+      seenIds.add(id);
+      qids.push(id);
+      if (qids.length >= 10) break;
+    }
+    if (qids.length >= 10) break;
+  }
+
+  if (qids.length === 0) return null;
+
+  const getParams = new URLSearchParams({
+    action: "wbgetentities",
+    ids: qids.join("|"),
+    props: "labels|aliases|descriptions",
+    languages: "en|ja|zh|zh-hans|zh-hant|zh-cn|zh-tw|zh-hk",
+    format: "json",
+  });
+  const entitiesPayload = await fetchJsonSafe<{ entities?: Record<string, any> }>(
+    `https://www.wikidata.org/w/api.php?${getParams.toString()}`
+  );
+  const entities = entitiesPayload?.entities;
+  if (!entities || typeof entities !== "object") return null;
+
+  const pickLabelAndAliases = (
+    ent: any,
+    langs: string[]
+  ): { officialName: string | null; aliases: string[] } => {
+    let officialName: string | null = null;
+    const aliasList: string[] = [];
+    for (const code of langs) {
+      const lbl = ent?.labels?.[code]?.value;
+      if (!officialName && typeof lbl === "string" && lbl.trim()) {
+        officialName = lbl.trim();
+      } else if (typeof lbl === "string" && lbl.trim()) {
+        aliasList.push(lbl.trim());
+      }
+      const als = ent?.aliases?.[code];
+      if (Array.isArray(als)) {
+        for (const a of als) {
+          if (typeof a?.value === "string" && a.value.trim()) {
+            aliasList.push(a.value.trim());
+          }
+        }
+      }
+    }
+    const dedupedAliases = sanitizeStringArray(aliasList, 4).filter(
+      (a) => !officialName || a.toLowerCase() !== officialName.toLowerCase()
+    );
+    return { officialName, aliases: dedupedAliases };
+  };
+
+  const hasFranchiseHypothesis = hypotheses.some((h) => h.franchiseTokens.length > 0);
+  let bestEntity: any = null;
+  let bestScore = 0;
+
+  for (const qid of qids) {
+    const ent = entities[qid];
+    if (!ent || ent.missing) continue;
+
+    const enPick = pickLabelAndAliases(ent, ["en"]);
+    const jaPick = pickLabelAndAliases(ent, ["ja"]);
+    const allLabels = [
+      enPick.officialName,
+      ...enPick.aliases,
+      jaPick.officialName,
+      ...jaPick.aliases,
+      ent?.labels?.["zh-hans"]?.value,
+      ent?.labels?.["zh-hant"]?.value,
+      ent?.labels?.zh?.value,
+    ].filter(Boolean) as string[];
+
+    const descText = [
+      ent?.descriptions?.en?.value,
+      ent?.descriptions?.ja?.value,
+      ent?.descriptions?.zh?.value,
+      ent?.descriptions?.["zh-hans"]?.value,
+      ent?.descriptions?.["zh-hant"]?.value,
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const combinedContext = `${allLabels.join(" ")} ${descText}`.toLowerCase();
+    const isCharDesc =
+      /(character|protagonist|antagonist|heroine|vtuber|virtual youtuber|playable|登場人物|登場キャラクター|角色)/i.test(
+        descText
+      );
+    const isMediaDesc =
+      /(anime|manga|light novel|video game|novel series|role-playing game|franchise|media franchise|漫画|アニメ|ゲーム|ライトノベル|作品|系列)/i.test(
+        descText
+      );
+    const isDisambig =
+      /(wikimedia disambiguation|wikipedia disambiguation|given name|family name|letter of the|constellation|star in|individual in the community)/i.test(
+        descText
+      );
+    if (isDisambig && !isCharDesc && !isMediaDesc) continue;
+    // If query was disambiguated via AniList (extraSearchTerm), never attach an unrelated non-ACG Wikidata entity
+    if (extraSearchTerm && !isCharDesc && !isMediaDesc) continue;
+
+    for (const hyp of hypotheses) {
+      if (hasFranchiseHypothesis && hyp.franchiseTokens.length === 0 && !isCharDesc && !isMediaDesc) {
+        continue;
+      }
+
+      let labelScore = 0;
+      for (const lbl of allLabels) {
+        if (lbl.toLowerCase() === hyp.charQuery.toLowerCase()) {
+          labelScore = Math.max(labelScore, 100);
+        } else {
+          labelScore = Math.max(labelScore, tokenOverlapScore(hyp.charTokens, lbl) * 80);
+        }
+      }
+      if (
+        extraSearchTerm &&
+        jaPick.officialName === extraSearchTerm &&
+        (!hasFranchiseHypothesis || hyp.franchiseTokens.length > 0)
+      ) {
+        labelScore = Math.max(labelScore, 95);
+      }
+      if (labelScore < 45) continue;
+
+      let contextScore = 0;
+      if (hyp.franchiseTokens.length > 0) {
+        const ctxOv = tokenOverlapScore(hyp.franchiseTokens, combinedContext);
+        contextScore = ctxOv >= 0.45 ? ctxOv * 110 : -75;
+      } else {
+        contextScore = isCharDesc ? 35 : isMediaDesc ? 25 : 0;
+      }
+
+      const typeBonus = isCharDesc ? 30 : isMediaDesc ? 15 : 0;
+      const total = labelScore + contextScore + typeBonus;
+
+      if (total > bestScore) {
+        bestScore = total;
+        bestEntity = { ent, qid, isCharDesc, isMediaDesc };
+      }
+    }
+
+    // Also allow matching the entire raw query directly against labels
+    const fullTokens = tokenizeForMatch(rawQuery);
+    for (const lbl of allLabels) {
+      if (lbl.toLowerCase() === rawQuery.toLowerCase()) {
+        const bonus = isCharDesc ? 35 : isMediaDesc ? 25 : 10;
+        const total = 115 + bonus;
+        if (total > bestScore) {
+          bestScore = total;
+          bestEntity = { ent, qid, isCharDesc, isMediaDesc };
+        }
+      } else if (fullTokens.length >= 2) {
+        const ov = tokenOverlapScore(fullTokens, lbl);
+        if (ov >= 0.85) {
+          const total = ov * 105 + (isCharDesc ? 25 : isMediaDesc ? 20 : 0);
+          if (total > bestScore) {
+            bestScore = total;
+            bestEntity = { ent, qid, isCharDesc, isMediaDesc };
+          }
+        }
+      }
+    }
+  }
+
+  if (!bestEntity || bestScore < 85) return null;
+
+  const ent = bestEntity.ent;
+  return {
+    qid: bestEntity.qid,
+    url: `https://www.wikidata.org/wiki/${bestEntity.qid}`,
+    isCharacter: Boolean(bestEntity.isCharDesc),
+    isFranchise: Boolean(bestEntity.isMediaDesc),
+    en: pickLabelAndAliases(ent, ["en"]),
+    ja: pickLabelAndAliases(ent, ["ja"]),
+    zh_hans: pickLabelAndAliases(ent, ["zh-hans", "zh-cn"]),
+    zh_hant: pickLabelAndAliases(ent, ["zh-hant", "zh-tw", "zh-hk"]),
+    zh_generic: pickLabelAndAliases(ent, ["zh"]),
+    franchiseHints: extractFranchiseFromWikidataDesc(ent),
+  };
+}
+
+interface BangumiMatchResult {
+  characterNameJa: string | null;
+  characterNameZhHans: string | null;
+  characterAliasesEn: string[];
+  characterAliasesJa: string[];
+  characterAliasesZhHans: string[];
+  franchiseJa: string | null;
+  franchiseZhHans: string | null;
+  sourceUrl: string | null;
+}
+
+function extractBangumiInfoboxStrings(infobox: any): {
+  zhHansName: string | null;
+  aliasesZh: string[];
+  aliasesEn: string[];
+  aliasesJa: string[];
+} {
+  let zhHansName: string | null = null;
+  const aliasesZh: string[] = [];
+  const aliasesEn: string[] = [];
+  const aliasesJa: string[] = [];
+
+  if (!Array.isArray(infobox)) {
+    return { zhHansName, aliasesZh, aliasesEn, aliasesJa };
+  }
+
+  for (const item of infobox) {
+    if (!item || typeof item !== "object") continue;
+    const key = String(item.key || "").trim();
+    const val = item.value;
+
+    if (key === "简体中文名" && typeof val === "string" && val.trim()) {
+      zhHansName = val.trim();
+      continue;
+    }
+
+    if (key === "别名" || key === "纯假名") {
+      const entries = Array.isArray(val)
+        ? val
+        : typeof val === "string"
+          ? [{ k: key, v: val }]
+          : [];
+      for (const entry of entries) {
+        const subKey =
+          typeof entry === "object" && entry ? String(entry.k || "").trim() : "";
+        const subVal =
+          typeof entry === "object" && entry
+            ? String(entry.v || "").trim()
+            : String(entry || "").trim();
+        if (!subVal) continue;
+        if (/英文|English|罗马|Romaji/i.test(subKey) || /^[A-Za-z0-9\s.'-]+$/.test(subVal)) {
+          if (!/日文/.test(subKey)) aliasesEn.push(subVal);
+        } else if (/日文|仮名|假名/.test(subKey) || /[\u3040-\u30FF]/.test(subVal)) {
+          if (key === "别名" && /[\u3040-\u30FF]/.test(subVal)) {
+            aliasesJa.push(subVal);
+          }
+        } else if (/[\u4E00-\u9FFF]/.test(subVal)) {
+          aliasesZh.push(subVal);
+        }
+      }
+    }
+  }
+
+  return { zhHansName, aliasesZh, aliasesEn, aliasesJa };
+}
+
+async function queryBangumiPublic(options: {
+  charEnTerms: string[];
+  charJaName: string | null;
+  franchiseKeywords: string[];
+  franchiseNativeName: string | null;
+}): Promise<BangumiMatchResult | null> {
+  const subjectSearchTerm =
+    options.franchiseNativeName || options.franchiseKeywords[0] || "";
+
+  let matchedSubject: { id: number; name: string; name_cn: string } | null = null;
+
+  if (subjectSearchTerm) {
+    const subjResp = await fetchJsonSafe<{ data?: any[] }>(
+      "https://api.bgm.tv/v0/search/subjects",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          keyword: subjectSearchTerm,
+          filter: { type: [2, 4, 1] },
+          limit: 6,
+        }),
+      }
+    );
+
+    const subjList = Array.isArray(subjResp?.data) ? subjResp.data : [];
+    const franchiseTokens = tokenizeForMatch(options.franchiseKeywords.join(" "));
+    let bestSubjScore = 0;
+
+    for (const s of subjList) {
+      if (!s || typeof s.id !== "number") continue;
+      const sName = String(s.name || "").trim();
+      const sCn = String(s.name_cn || "").trim();
+      let score = 0;
+      if (options.franchiseNativeName && sName) {
+        if (sName === options.franchiseNativeName) score += 120;
+        else if (
+          sName.includes(options.franchiseNativeName) ||
+          options.franchiseNativeName.includes(sName)
+        ) {
+          score += 90;
+        }
+      }
+      if (franchiseTokens.length > 0) {
+        score += tokenOverlapScore(franchiseTokens, `${sName} ${sCn}`) * 80;
+      }
+      if (sCn) score += 10;
+      if (score > bestSubjScore) {
+        bestSubjScore = score;
+        matchedSubject = { id: s.id, name: sName, name_cn: sCn };
+      }
+    }
+
+    if (bestSubjScore < 45) {
+      matchedSubject = null;
+    }
+  }
+
+  // Path A: Find character within matched Bangumi subject
+  if (matchedSubject) {
+    const subjChars = await fetchJsonSafe<any[]>(
+      `https://api.bgm.tv/v0/subjects/${matchedSubject.id}/characters`
+    );
+    if (Array.isArray(subjChars) && subjChars.length > 0) {
+      let bestCharId: number | null = null;
+      let bestCharName = "";
+      let bestMatchScore = 0;
+      const charEnLower = options.charEnTerms.map((t) => t.toLowerCase());
+
+      for (const sc of subjChars) {
+        if (!sc || typeof sc.id !== "number") continue;
+        const cName = String(sc.name || "").trim();
+        let score = 0;
+        if (options.charJaName && cName === options.charJaName) {
+          score = 120;
+        } else if (
+          options.charJaName &&
+          (cName.includes(options.charJaName) || options.charJaName.includes(cName))
+        ) {
+          score = 90;
+        } else if (charEnLower.some((t) => cName.toLowerCase() === t)) {
+          score = 100;
+        } else {
+          for (const t of options.charEnTerms) {
+            const toks = tokenizeForMatch(t);
+            const ov = tokenOverlapScore(toks, cName);
+            score = Math.max(score, ov * 75);
+          }
+        }
+        if (score > bestMatchScore) {
+          bestMatchScore = score;
+          bestCharId = sc.id;
+          bestCharName = cName;
+        }
+      }
+
+      if (bestCharId && bestMatchScore >= 70) {
+        const detail = await fetchJsonSafe<any>(
+          `https://api.bgm.tv/v0/characters/${bestCharId}`
+        );
+        const extracted = extractBangumiInfoboxStrings(detail?.infobox);
+        const jaName =
+          typeof detail?.name === "string" && detail.name.trim()
+            ? detail.name.trim()
+            : bestCharName || null;
+
+        return {
+          characterNameJa: jaName && /[\u3040-\u30FF\u4E00-\u9FFF]/.test(jaName) ? jaName : options.charJaName,
+          characterNameZhHans: extracted.zhHansName,
+          characterAliasesEn: sanitizeStringArray(extracted.aliasesEn, 4),
+          characterAliasesJa: sanitizeStringArray(extracted.aliasesJa, 4),
+          characterAliasesZhHans: sanitizeStringArray(extracted.aliasesZh, 4),
+          franchiseJa: matchedSubject.name || null,
+          franchiseZhHans: matchedSubject.name_cn || null,
+          sourceUrl: `https://bgm.tv/character/${bestCharId}`,
+        };
+      }
+    }
+  }
+
+  // Path B: Direct character search on Bangumi using verified JP name or query
+  const directCharQuery = options.charJaName || options.charEnTerms[0] || "";
+  if (directCharQuery) {
+    const charResp = await fetchJsonSafe<{ data?: any[] }>(
+      "https://api.bgm.tv/v0/search/characters",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ keyword: directCharQuery, limit: 6 }),
+      }
+    );
+    const candidates = Array.isArray(charResp?.data) ? charResp.data : [];
+    for (const cand of candidates.slice(0, 4)) {
+      if (!cand || typeof cand.id !== "number") continue;
+      const candName = String(cand.name || "").trim();
+      const nameMatches =
+        (options.charJaName && candName === options.charJaName) ||
+        options.charEnTerms.some((t) => candName.toLowerCase() === t.toLowerCase());
+      if (!nameMatches) continue;
+
+      const extracted = extractBangumiInfoboxStrings(cand.infobox);
+      let subjNameJa = matchedSubject?.name || null;
+      let subjNameCn = matchedSubject?.name_cn || null;
+
+      if (!subjNameCn) {
+        const charSubjects = await fetchJsonSafe<any[]>(
+          `https://api.bgm.tv/v0/characters/${cand.id}/subjects`
+        );
+        if (Array.isArray(charSubjects) && charSubjects.length > 0) {
+          const franTokens = tokenizeForMatch(options.franchiseKeywords.join(" "));
+          let pickedSubj = charSubjects[0];
+          if (franTokens.length > 0 || options.franchiseNativeName) {
+            let bestOverlap = 0;
+            let matchedAny = false;
+            for (const s of charSubjects) {
+              const sText = `${s?.name || ""} ${s?.name_cn || ""}`;
+              const exactNative =
+                options.franchiseNativeName &&
+                (s?.name === options.franchiseNativeName ||
+                  String(s?.name || "").includes(options.franchiseNativeName));
+              const ov = exactNative
+                ? 1
+                : tokenOverlapScore(franTokens, sText);
+              if (ov > bestOverlap) {
+                bestOverlap = ov;
+                pickedSubj = s;
+                matchedAny = ov >= 0.5;
+              }
+            }
+            if ((franTokens.length > 0 || options.franchiseNativeName) && !matchedAny) {
+              continue;
+            }
+          }
+          subjNameJa = pickedSubj?.name?.trim() || subjNameJa;
+          subjNameCn = pickedSubj?.name_cn?.trim() || subjNameCn;
+        }
+      }
+
+      return {
+        characterNameJa:
+          /[\u3040-\u30FF\u4E00-\u9FFF]/.test(candName) ? candName : options.charJaName,
+        characterNameZhHans: extracted.zhHansName,
+        characterAliasesEn: sanitizeStringArray(extracted.aliasesEn, 4),
+        characterAliasesJa: sanitizeStringArray(extracted.aliasesJa, 4),
+        characterAliasesZhHans: sanitizeStringArray(extracted.aliasesZh, 4),
+        franchiseJa: subjNameJa,
+        franchiseZhHans: subjNameCn,
+        sourceUrl: `https://bgm.tv/character/${cand.id}`,
+      };
+    }
+  }
+
+  if (matchedSubject) {
+    return {
+      characterNameJa: null,
+      characterNameZhHans: null,
+      characterAliasesEn: [],
+      characterAliasesJa: [],
+      characterAliasesZhHans: [],
+      franchiseJa: matchedSubject.name || null,
+      franchiseZhHans: matchedSubject.name_cn || null,
+      sourceUrl: `https://bgm.tv/subject/${matchedSubject.id}`,
+    };
+  }
+
+  return null;
+}
+
+async function convertChineseTextsViaZhConvert(
+  texts: string[],
+  target: "Traditional" | "Simplified"
+): Promise<string[] | null> {
+  const nonEmpty = texts.filter((t) => Boolean(t && t.trim()));
+  if (nonEmpty.length === 0) return null;
+
+  const marker = "\n@@SPLIT_ITEM@@\n";
+  const payloadText = texts.map((t) => t || "").join(marker);
+  const converter = target === "Traditional" ? "Taiwan" : "China";
+
+  const tryConvert = async (convName: string): Promise<string[] | null> => {
+    const resp = await fetchJsonSafe<{ code?: number; data?: { text?: string } }>(
+      "https://api.zhconvert.org/convert",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          text: payloadText,
+          converter: convName,
+        }),
+      },
+      7000
+    );
+    const outText = resp?.data?.text;
+    if (resp?.code !== 0 || typeof outText !== "string") return null;
+    const parts = outText.split(/\n@@SPLIT_ITEM@@\n/);
+    if (parts.length !== texts.length) return null;
+    return parts.map((p) => p.trim());
+  };
+
+  return (await tryConvert(converter)) || (await tryConvert(target));
+}
+
+async function researchWithPublicDatabases(
+  query: string
+): Promise<{ record: CharacterResearchRecord | null; networkWarning: string | null }> {
+  const { trimmed, hypotheses, charSearchTerms, franchiseSearchTerms } =
+    buildQueryHypotheses(query);
+
+  // Step 1: Query AniList & Wikidata concurrently
+  const [anilistRes, wikidataRes0] = await Promise.all([
+    queryAniListPublic(charSearchTerms, franchiseSearchTerms, trimmed, hypotheses),
+    queryWikidataPublic(charSearchTerms, hypotheses, trimmed),
+  ]);
+
+  let wikidataRes = wikidataRes0;
+  const alChar = anilistRes.character;
+  const alFran = alChar?.matchedFranchise || anilistRes.franchiseOnly;
+
+  // If Wikidata didn't match English/query alone, try searching Wikidata with AniList's verified Japanese name
+  if (!wikidataRes && alChar?.nativeName) {
+    wikidataRes = await queryWikidataPublic(
+      [alChar.nativeName],
+      hypotheses,
+      trimmed,
+      alChar.nativeName
+    );
+  } else if (!wikidataRes && !alChar && alFran?.native) {
+    wikidataRes = await queryWikidataPublic(
+      [alFran.native],
+      hypotheses,
+      trimmed,
+      alFran.native
+    );
+  }
+
+  // Step 2: Query Bangumi for authentic Simplified Chinese character/franchise names
+  const charJaHint = alChar?.nativeName || wikidataRes?.ja.officialName || null;
+  const franchiseNativeHint =
+    (alChar
+      ? alChar.matchedFranchise?.native
+      : alFran?.native || wikidataRes?.franchiseHints.ja || (wikidataRes?.isFranchise ? wikidataRes.ja.officialName : null)) ||
+    null;
+
+  const charEnHints = sanitizeStringArray(
+    [
+      ...(alChar?.fullName ? [alChar.fullName] : []),
+      ...(wikidataRes?.en.officialName ? [wikidataRes.en.officialName] : []),
+      ...charSearchTerms,
+    ],
+    4
+  );
+
+  // Only pass real franchise keywords to Bangumi (never pollute subject search with character names!)
+  const franchiseKeywords = alChar
+    ? sanitizeStringArray(
+        [
+          ...(alChar.matchedFranchise?.english ? [alChar.matchedFranchise.english] : []),
+          ...(alChar.matchedFranchise?.romaji ? [alChar.matchedFranchise.romaji] : []),
+        ],
+        3
+      )
+    : alFran
+      ? sanitizeStringArray(
+          [
+            ...(alFran.english ? [alFran.english] : []),
+            ...(alFran.romaji ? [alFran.romaji] : []),
+          ],
+          3
+        )
+      : wikidataRes?.franchiseHints.en
+        ? [wikidataRes.franchiseHints.en]
+        : [];
+
+  const bangumiRes =
+    alChar || alFran || wikidataRes
+      ? await queryBangumiPublic({
+          charEnTerms: charEnHints,
+          charJaName: charJaHint,
+          franchiseKeywords,
+          franchiseNativeName: franchiseNativeHint,
+        })
+      : null;
+
+  // Nothing recognized as a specific anime/game character or franchise in any public DB
+  if (!alChar && !alFran && !wikidataRes && !bangumiRes) {
+    return { record: null, networkWarning: null };
+  }
+
+  const isFranchiseOnly =
+    !alChar &&
+    (!wikidataRes || !wikidataRes.isCharacter) &&
+    Boolean(alFran || wikidataRes?.isFranchise || bangumiRes?.franchiseJa);
+
+  const enName =
+    (isFranchiseOnly
+      ? alFran?.english || alFran?.romaji || wikidataRes?.en.officialName
+      : alChar?.fullName || wikidataRes?.en.officialName) || null;
+  const enFranchise =
+    (alChar
+      ? alChar.matchedFranchise?.english || alChar.matchedFranchise?.romaji
+      : isFranchiseOnly
+        ? alFran?.english || alFran?.romaji || wikidataRes?.en.officialName
+        : wikidataRes?.franchiseHints.en) || null;
+  const enAliases = sanitizeStringArray(
+    [
+      ...(isFranchiseOnly ? alFran?.synonyms || [] : alChar?.alternatives || []),
+      ...(wikidataRes?.en.aliases || []),
+      ...(bangumiRes?.characterAliasesEn || []),
+    ].filter((a) => !/[\u3040-\u30FF\u4E00-\u9FFF]/.test(a)),
+    4
+  ).filter((a) => !enName || a.toLowerCase() !== enName.toLowerCase());
+
+  const jaName =
+    (isFranchiseOnly
+      ? alFran?.native || bangumiRes?.franchiseJa || wikidataRes?.ja.officialName
+      : alChar?.nativeName || bangumiRes?.characterNameJa || wikidataRes?.ja.officialName) || null;
+  const jaFranchise =
+    (alChar
+      ? alChar.matchedFranchise?.native || bangumiRes?.franchiseJa
+      : isFranchiseOnly
+        ? bangumiRes?.franchiseJa || alFran?.native || wikidataRes?.ja.officialName
+        : wikidataRes?.franchiseHints.ja || bangumiRes?.franchiseJa) || null;
+  const jaAliases = sanitizeStringArray(
+    [
+      ...(wikidataRes?.ja.aliases || []),
+      ...(bangumiRes?.characterAliasesJa || []),
+      ...(alChar?.alternatives || []).filter((a) => /[\u3040-\u30FF]/.test(a)),
+    ],
+    4
+  ).filter((a) => !jaName || a !== jaName);
+
+  // Prefer explicit Simplified Chinese sources: Bangumi (简体中文名) or Wikidata zh-hans/zh-cn
+  let zhHansName =
+    (isFranchiseOnly
+      ? bangumiRes?.franchiseZhHans || wikidataRes?.zh_hans.officialName
+      : bangumiRes?.characterNameZhHans || wikidataRes?.zh_hans.officialName) || null;
+  let zhHansFranchise =
+    (alChar
+      ? bangumiRes?.franchiseZhHans
+      : isFranchiseOnly
+        ? bangumiRes?.franchiseZhHans || wikidataRes?.zh_hans.officialName
+        : wikidataRes?.franchiseHints.zh_hans || bangumiRes?.franchiseZhHans) || null;
+  let zhHansAliases = sanitizeStringArray(
+    [
+      ...(bangumiRes?.characterAliasesZhHans || []),
+      ...(wikidataRes?.zh_hans.aliases || []),
+    ],
+    4
+  );
+
+  let zhHantName = wikidataRes?.zh_hant.officialName || null;
+  let zhHantFranchise: string | null = wikidataRes?.franchiseHints.zh_hant || null;
+  let zhHantAliases = sanitizeStringArray(wikidataRes?.zh_hant.aliases || [], 4);
+
+  // Step 3: Fill missing Traditional/Simplified Chinese variant via ACG-aware converter (zhconvert)
+  const genericZhName = wikidataRes?.zh_generic.officialName || null;
+  const genericZhAliases = wikidataRes?.zh_generic.aliases || [];
+
+  if (zhHansName && !zhHantName) {
+    const toConvert = [zhHansName, zhHansFranchise || "", ...zhHansAliases.slice(0, 2)];
+    const converted = await convertChineseTextsViaZhConvert(toConvert, "Traditional");
+    if (converted && converted[0]) {
+      zhHantName = converted[0];
+      if (!zhHantFranchise && converted[1]) zhHantFranchise = converted[1];
+      if (zhHantAliases.length === 0) {
+        zhHantAliases = sanitizeStringArray(converted.slice(2), 3);
+      }
+    }
+  } else if (!zhHansName && (zhHantName || genericZhName)) {
+    const srcName = zhHantName || genericZhName!;
+    const srcAliases = zhHantAliases.length > 0 ? zhHantAliases : genericZhAliases;
+    const toConvert = [srcName, zhHantFranchise || "", ...srcAliases.slice(0, 2)];
+    const converted = await convertChineseTextsViaZhConvert(toConvert, "Simplified");
+    if (converted && converted[0]) {
+      zhHansName = converted[0];
+      if (!zhHansFranchise && converted[1]) zhHansFranchise = converted[1];
+      if (zhHansAliases.length === 0) {
+        zhHansAliases = sanitizeStringArray(converted.slice(2), 3);
+      }
+    }
+    if (!zhHantName && genericZhName) {
+      const tradConv = await convertChineseTextsViaZhConvert([genericZhName], "Traditional");
+      if (tradConv && tradConv[0]) zhHantName = tradConv[0];
+    }
+  } else if (zhHansFranchise && !zhHantFranchise) {
+    const converted = await convertChineseTextsViaZhConvert([zhHansFranchise], "Traditional");
+    if (converted && converted[0]) {
+      zhHantFranchise = converted[0];
+    }
+  } else if (zhHantFranchise && !zhHansFranchise) {
+    const converted = await convertChineseTextsViaZhConvert([zhHantFranchise], "Simplified");
+    if (converted && converted[0]) {
+      zhHansFranchise = converted[0];
+    }
+  }
+
+  zhHansAliases = zhHansAliases.filter((a) => !zhHansName || a !== zhHansName);
+  zhHantAliases = zhHantAliases.filter((a) => !zhHantName || a !== zhHantName);
+
+  const sources: ResearchSourceRef[] = [];
+  if (alChar?.siteUrl) {
+    sources.push({ title: "AniList Character", url: alChar.siteUrl });
+  } else if (alFran?.siteUrl) {
+    sources.push({ title: "AniList Media", url: alFran.siteUrl });
+  }
+  if (bangumiRes?.sourceUrl) {
+    sources.push({ title: "Bangumi", url: bangumiRes.sourceUrl });
+  }
+  if (wikidataRes?.url) {
+    sources.push({ title: `Wikidata (${wikidataRes.qid})`, url: wikidataRes.url });
+  }
+
+  const hasAnyVerified = Boolean(enName || jaName || zhHansName || zhHantName);
+  if (!hasAnyVerified) {
+    return { record: null, networkWarning: null };
+  }
+
+  const record = buildResearchRecord(
+    trimmed,
+    {
+      isEntityQuery: true,
+      characterName: isFranchiseOnly ? null : enName || jaName,
+      franchiseName: enFranchise || jaFranchise,
+      entityType: isFranchiseOnly ? "franchise" : "character",
+      confidence: sources.length >= 2 || Boolean(jaName && zhHansName) ? "high" : "medium",
+      languages: {
+        en: {
+          officialName: enName,
+          aliases: enAliases,
+          franchiseName: enFranchise,
+          verified: Boolean(enName),
+          confidence: enName ? "high" : "unverified",
+        },
+        ja: {
+          officialName: jaName,
+          aliases: jaAliases,
+          franchiseName: jaFranchise,
+          verified: Boolean(jaName),
+          confidence: jaName ? "high" : "unverified",
+        },
+        zh_hans: {
+          officialName: zhHansName,
+          aliases: zhHansAliases,
+          franchiseName: zhHansFranchise,
+          verified: Boolean(zhHansName),
+          confidence: zhHansName ? "high" : "unverified",
+        },
+        zh_hant: {
+          officialName: zhHantName,
+          aliases: zhHantAliases,
+          franchiseName: zhHantFranchise,
+          verified: Boolean(zhHantName),
+          confidence: zhHantName ? (wikidataRes?.zh_hant.officialName ? "high" : "medium") : "unverified",
+        },
+      },
+    },
+    sources,
+    "public_db"
+  );
+
+  return { record, networkWarning: null };
 }
 
 const RESEARCH_SYSTEM_INSTRUCTION = `You are an expert anime, manga, game, and VTuber character localization researcher assisting an AI model (LoRA) catalog search engine.
@@ -508,12 +1796,12 @@ function isNonRetryableGeminiError(err: any): boolean {
 function formatGeminiErrorMessage(err: any): string {
   const msg = String(err?.message || err || "Unknown AI error");
   if (/API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(msg)) {
-    return "Gemini API key was rejected or not configured. Check your key in Settings > Secrets; using cached names & standard search.";
+    return "Optional Gemini AI key was rejected; using free public character databases.";
   }
   if (/RESOURCE_EXHAUSTED|429/i.test(msg)) {
-    return "Gemini API rate limit reached; using cached names & standard search.";
+    return "Optional Gemini AI rate limit reached; using free public character databases.";
   }
-  return `AI research temporarily unavailable (${msg.slice(0, 120)}); using fallback search.`;
+  return `Optional Gemini AI unavailable (${msg.slice(0, 90)}); using free public character databases.`;
 }
 
 export interface ResearchQueryResult {
@@ -538,110 +1826,105 @@ export async function researchCharacterMultilingual(
     return { record: cached, fromCache: true, warning: null };
   }
 
+  // 1. Optional Gemini AI enhancement when GEMINI_API_KEY is configured
   const ai = createGeminiClient();
-  if (!ai) {
-    if (cached) {
-      return {
-        record: cached,
-        fromCache: true,
-        warning:
-          "GEMINI_API_KEY is not configured; using previously cached multilingual names.",
-      };
-    }
-    return {
-      record: null,
-      fromCache: false,
-      warning:
-        "GEMINI_API_KEY is not configured on the server; multilingual AI name lookup skipped (set GEMINI_API_KEY in Settings > Secrets).",
-    };
-  }
+  let lastGeminiError: any = null;
 
-  // Try grounded Google Search research first (with brief backoff on transient errors),
-  // and if the response text isn't valid JSON fall back to schema-constrained JSON output.
-  let lastError: any = null;
+  if (ai) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: GEMINI_RESEARCH_MODEL,
+          contents: RESEARCH_PROMPT_TEMPLATE(trimmed),
+          config: {
+            systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
+            tools: [{ googleSearch: {} }],
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const response = await ai.models.generateContent({
-        model: GEMINI_RESEARCH_MODEL,
-        contents: RESEARCH_PROMPT_TEMPLATE(trimmed),
-        config: {
-          systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-          tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+        const chunks =
+          response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        const groundingSources: ResearchSourceRef[] = [];
+        for (const chunk of chunks) {
+          const uri = chunk?.web?.uri;
+          const title = chunk?.web?.title;
+          if (uri) {
+            groundingSources.push({
+              title: String(title || uri).trim().slice(0, 140),
+              url: String(uri).trim().slice(0, 300),
+            });
+          }
+        }
 
-      const chunks =
-        response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-      const groundingSources: ResearchSourceRef[] = [];
-      for (const chunk of chunks) {
-        const uri = chunk?.web?.uri;
-        const title = chunk?.web?.title;
-        if (uri) {
-          groundingSources.push({
-            title: String(title || uri).trim().slice(0, 140),
-            url: String(uri).trim().slice(0, 300),
-          });
+        const parsed = extractJsonObject(response.text ?? "");
+        if (parsed) {
+          const record = buildResearchRecord(trimmed, parsed, groundingSources, "gemini_ai");
+          saveRecordToCache(cachePath, cache, record);
+          return { record, fromCache: false, warning: null };
+        }
+
+        break;
+      } catch (err: any) {
+        lastGeminiError = err;
+        if (isNonRetryableGeminiError(err)) {
+          break;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 450));
         }
       }
+    }
 
-      const parsed = extractJsonObject(response.text ?? "");
-      if (parsed) {
-        const record = buildResearchRecord(trimmed, parsed, groundingSources);
-        saveRecordToCache(cachePath, cache, record);
-        return { record, fromCache: false, warning: null };
-      }
-
-      // Grounded output wasn't valid JSON; fall through to schema pass
-      break;
-    } catch (err: any) {
-      lastError = err;
-      if (isNonRetryableGeminiError(err)) {
-        break;
-      }
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 450));
+    if (!lastGeminiError || !isNonRetryableGeminiError(lastGeminiError)) {
+      try {
+        const response = await ai.models.generateContent({
+          model: GEMINI_RESEARCH_MODEL,
+          contents: RESEARCH_PROMPT_TEMPLATE(trimmed),
+          config: {
+            systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
+            responseMimeType: "application/json",
+            responseSchema: RESEARCH_RESPONSE_SCHEMA,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+        const parsed = extractJsonObject(response.text ?? "");
+        if (parsed) {
+          const record = buildResearchRecord(trimmed, parsed, [], "gemini_ai");
+          saveRecordToCache(cachePath, cache, record);
+          return { record, fromCache: false, warning: null };
+        }
+      } catch (err: any) {
+        lastGeminiError = err;
       }
     }
   }
 
-  // Secondary schema-enforced call only if we didn't hit a hard auth/quota failure
-  if (!lastError || !isNonRetryableGeminiError(lastError)) {
-    try {
-      const response = await ai.models.generateContent({
-        model: GEMINI_RESEARCH_MODEL,
-        contents: RESEARCH_PROMPT_TEMPLATE(trimmed),
-        config: {
-          systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: RESEARCH_RESPONSE_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-      const parsed = extractJsonObject(response.text ?? "");
-      if (parsed) {
-        const record = buildResearchRecord(trimmed, parsed, []);
-        saveRecordToCache(cachePath, cache, record);
-        return { record, fromCache: false, warning: null };
-      }
-    } catch (err: any) {
-      lastError = err;
-    }
+  // 2. Default Free Multi-Database Lookup (AniList + Bangumi + Wikidata + zhconvert) — requires ZERO API key
+  const publicRes = await researchWithPublicDatabases(trimmed);
+  if (publicRes.record) {
+    saveRecordToCache(cachePath, cache, publicRes.record);
+    return {
+      record: publicRes.record,
+      fromCache: false,
+      warning: lastGeminiError ? formatGeminiErrorMessage(lastGeminiError) : null,
+    };
   }
 
   if (cached) {
     return {
       record: cached,
       fromCache: true,
-      warning: `${formatGeminiErrorMessage(lastError)} Showing stale cached research.`,
+      warning: lastGeminiError ? formatGeminiErrorMessage(lastGeminiError) : null,
     };
   }
 
   return {
     record: null,
     fromCache: false,
-    warning: formatGeminiErrorMessage(lastError),
+    warning: lastGeminiError
+      ? formatGeminiErrorMessage(lastGeminiError)
+      : publicRes.networkWarning,
   };
 }
 
@@ -822,7 +2105,7 @@ export function buildMultilingualSearchPlan(
       const label =
         SEARCH_LANGUAGES.find((l) => l.code === lang)?.label || lang;
       warnings.push(
-        `${label} name could not be confidently verified (${variant.notes || "marked unverified, skipped unverified alias queries"}).`
+        `${label} name not verified in databases (${variant.notes || "skipped unverified alias queries"}).`
       );
     }
   }

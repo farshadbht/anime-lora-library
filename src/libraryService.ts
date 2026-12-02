@@ -1408,6 +1408,7 @@ export async function searchCivitaiModels(
       identifiedFranchise: researchResult.record?.franchiseName || null,
       entityType: researchResult.record?.entityType || null,
       confidence: researchResult.record?.confidence || null,
+      researchProvider: researchResult.record?.provider || null,
       fromCache: researchResult.fromCache,
       lastVerifiedAt: researchResult.record?.lastVerifiedAt || null,
       researchWarning: researchResult.warning,
