@@ -7,14 +7,24 @@
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
     "build": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "build:exe": "bun build --compile --target=bun-windows-x64 --windows-hide-console server.ts --outfile dist/AnimeLoRALibrary.exe",
+    "build:setup": "bun build --compile --target=bun-windows-x64 --windows-hide-console server.ts --outfile dist/AnimeLoRALibrarySetup.exe"
   },
   "dependencies": {
+    "@google/genai": "^3.6.1",
+    "@types/adm-zip": "^0.5.8",
+    "@types/archiver": "^8.0.0",
     "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
     "@types/node": "^26.6.11",
+    "adm-zip": "^0.6.1",
+    "archiver": "^8.0.0",
     "cheerio": "^1.2.0",
     "express": "^5.3.0",
+    "multer": "^2.5.0",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "undici": "^8.14.0"
   }
 }

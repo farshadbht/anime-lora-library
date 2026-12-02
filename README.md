@@ -1,118 +1,50 @@
 # Anime LoRA Library
 
-A Windows desktop application for discovering, downloading, organizing, and browsing AI image-generation models from Civitai, with a focus on LoRA models.
+A self-hosted and standalone desktop-ready web application for discovering, organizing, archiving, and browsing Civitai LoRA models locally.
 
 ## Features
 
-- Download models and their associated files from Civitai.
-- Organize downloaded models into a local library.
-- Browse model descriptions, versions, images, and generation metadata offline.
-- Search and manage characters in the local library.
-- Archive, restore, move, and permanently delete library entries.
-- Desktop interface built with Python and PyWebView.
+- **Dynamic Library Studio**: Filter, sort, inspect, edit metadata inline, and export any LoRA entry as a `.zip` archive (`GET /lora/:entryId/export.zip`).
+- **Download Center & Search**: Search Civitai models, queue background downloads (metadata and preview images by default; `.safetensors` model weights toggleable in Settings), and pause/resume/cancel jobs.
+- **Bulk & Offline Imports**: Import existing local folders, upload browser `.zip` or folder trees, or paste raw Civitai API JSON when outbound Civitai access is restricted.
+- **Manage & Settings**: Manage franchises, archives, health checks, ComfyUI folder copies, Civitai API keys, and optional HTTP/HTTPS proxy settings.
+- **Standalone Windows `.exe`**: Single-file Windows x64 executable (`AnimeLoRALibrary.exe`) with embedded assets and catalog seed.
 
-## Project Structure
+## Option A: Run the Standalone Windows `.exe`
 
-```text
-anime-lora-library/
-├── installer/
-│   ├── AnimeLoRALibrary.iss
-│   └── MigrateData.ps1
-├── src/
-│   ├── api.py
-│   ├── desktop_app.py
-│   ├── downloader.py
-│   ├── generate_library.py
-│   ├── inspect_model.py
-│   ├── library_server.py
-│   ├── offline_site.py
-│   ├── organizer.py
-│   └── test_download.py
-├── requirements.txt
-└── README.md
+1. Download `AnimeLoRALibrary.exe` from **Manage & Settings → Overview** in the app (or `/download-windows-exe`), or build it locally with `npm run build:exe`.
+2. Place `AnimeLoRALibrary.exe` in its own writable folder (for example, `C:\Apps\AnimeLoRALibrary\`).
+3. Double-click `AnimeLoRALibrary.exe`. If Windows SmartScreen appears for an unsigned build, choose **More info → Run anyway**.
+4. It initializes `config/` and `downloads/` beside the executable (or in `%LOCALAPPDATA%\AnimeLoRALibrary` if launched from a read-only folder), starts the local server on `http://127.0.0.1:3000`, and opens your browser automatically.
+
+## Option B: Install & Run From Source
+
+### Requirements
+
+- Node.js 22+
+- Bun 1.4+ (optional, required only if cross-compiling `.exe` with `npm run build:exe`)
+
+### Setup & Run
+
+```bash
+npm install
+npm run dev
 ```
 
-## Requirements
+Then open `http://localhost:3000` in your browser.
 
-- Windows 10 or later
-- Python 3.11
-- A Civitai API key for authenticated downloads
-- Internet connection for discovering and downloading models
+### Verification & Windows Build
 
-## Installation
-
-Clone the repository:
-
-```powershell
-git clone https://github.com/farshadbht/anime-lora-library.git
-cd anime-lora-library
+```bash
+npm run build
+npm run build:exe
 ```
 
-Create a virtual environment:
+`npm run build:exe` outputs `dist/AnimeLoRALibrary.exe`.
 
-```powershell
-python -m venv .venv
-```
+### Environment Variables
 
-Install dependencies:
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-
-
-## Configuration
-
-On first launch, the application initializes its local configuration and data directories.
-
-Add your Civitai API key through the application's configuration file:
-
-```text
-config/settings.json
-```
-
-**Never commit your API key or personal configuration files to GitHub.**
-
-## Running the Application
-
-Launch the desktop application:
-
-```powershell
-.\.venv\Scripts\python.exe .\src\desktop_app.py
-```
-
-## Building the Windows Application
-
-The project uses PyInstaller to package the desktop application.
-
-```powershell
-.\.venv\Scripts\python.exe -m PyInstaller `
-    --noconfirm `
-    --clean `
-    --onedir `
-    --windowed `
-    --name AnimeLoRALibrary `
-    --collect-all webview `
-    .\src\desktop_app.py
-```
-
-The packaged application will be generated inside:
-
-```text
-dist/AnimeLoRALibrary/
-```
-
-## Data and Privacy
-
-The following directories are intended for local use and should not be committed:
-
-- `config/` — API keys and application settings
-- `downloads/` — downloaded models and library data
-- `logs/` — application logs
-- `.venv/` — Python virtual environment
-- `dist/` and `build/` — generated build files
-
-## License
-
-No license has been specified yet.
+- `PORT`: Server port (default: `3000`).
+- `ANIME_LORA_DATA_DIR`: Override where `config/`, `downloads/`, and `logs/` are stored.
+- `CIVITAI_API_KEY`: Optional Civitai API token fallback if not saved in Settings.
+- `CIVITAI_PROXY_URL`: Optional outbound HTTP/HTTPS proxy URL.

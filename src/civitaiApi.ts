@@ -10,6 +10,7 @@ export interface CivitaiSearchParams {
   username?: string | null;
   fromPlatform?: boolean;
   earlyAccess?: boolean;
+  sort?: string | null;
 }
 
 export interface CivitaiModelResult {
@@ -28,16 +29,20 @@ const TRUSTED_API_HOSTS = new Set([
   "www.civitai.red",
 ]);
 
+import { appFetch, formatCivitaiHttpError } from "./httpClient.js";
+
 export class CivitaiAPI {
   static readonly BASE_URL = "https://civitai.com/api/v1";
   static readonly MATURE_BASE_URL = "https://civitai.red/api/v1";
 
   readonly baseUrl: string;
+  readonly proxyUrl: string | null;
   private readonly apiKey?: string;
 
-  constructor(apiKey?: string | null, matureContent = false) {
+  constructor(apiKey?: string | null, matureContent = false, proxyUrl?: string | null) {
     this.baseUrl = matureContent === true ? CivitaiAPI.MATURE_BASE_URL : CivitaiAPI.BASE_URL;
     this.apiKey = apiKey ? String(apiKey).trim() : undefined;
+    this.proxyUrl = proxyUrl ? String(proxyUrl).trim() : null;
   }
 
   getAuthHeaders(includeAuth = true): Record<string, string> {
@@ -55,13 +60,23 @@ export class CivitaiAPI {
     const base = `${this.baseUrl}/${endpoint.replace(/^\/+/, "")}`;
     const url = params && params.toString() ? `${base}?${params.toString()}` : base;
 
-    const response = await fetch(url, {
-      headers: this.getAuthHeaders(true),
-      signal: AbortSignal.timeout(60000),
-    });
+    const response = await appFetch(
+      url,
+      {
+        headers: this.getAuthHeaders(true),
+        signal: AbortSignal.timeout(60000),
+      },
+      this.proxyUrl
+    );
 
     if (!response.ok) {
-      throw new Error(`Civitai request failed (${response.status} ${response.statusText})`);
+      let bodySnippet = "";
+      try {
+        bodySnippet = (await response.text()).slice(0, 400);
+      } catch {
+        bodySnippet = "";
+      }
+      throw new Error(formatCivitaiHttpError(response.status, response.statusText, bodySnippet));
     }
     return response.json();
   }
@@ -121,7 +136,7 @@ export class CivitaiAPI {
 
     const modelType = options.modelType ?? "LORA";
     if (modelType && modelType !== "All") {
-      if (!["LORA", "Checkpoint", "TextualInversion", "Controlnet"].includes(modelType)) {
+      if (!["LORA", "LoCon", "Checkpoint", "TextualInversion", "Controlnet"].includes(modelType)) {
         throw new Error("Unsupported model type.");
       }
       params.set("types", modelType);
@@ -152,6 +167,10 @@ export class CivitaiAPI {
     }
     if (options.supportsGeneration) {
       params.set("supportsGeneration", "true");
+    }
+
+    if (options.sort && ["Highest Rated", "Most Downloaded", "Newest"].includes(options.sort)) {
+      params.set("sort", options.sort);
     }
 
     for (const [filterName, filterValue] of [
@@ -284,6 +303,24 @@ export class CivitaiAPI {
     }
 
     return images;
+  }
+
+  async getMe(): Promise<{ status: number; ok: boolean; data: any }> {
+    const response = await appFetch(
+      `${this.baseUrl}/me`,
+      {
+        headers: this.getAuthHeaders(true),
+        signal: AbortSignal.timeout(30000),
+      },
+      this.proxyUrl
+    );
+    let data: any = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    return { status: response.status, ok: response.ok, data };
   }
 
   async getModel(modelId: number): Promise<Record<string, any>> {

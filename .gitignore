@@ -1,5 +1,6 @@
 # Private configuration and API keys
 config/settings.json
+config/multilingual_search_cache.json
 
 # Downloaded models and generated library
 downloads/

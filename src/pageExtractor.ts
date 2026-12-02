@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { appFetch } from "./httpClient.js";
 
 const ALLOWED_HOSTS = new Set([
   "civitai.com",
@@ -212,7 +213,8 @@ function extractHeader($: cheerio.CheerioAPI): Record<string, any> {
 export async function extractModelPage(
   modelUrl: string,
   modelData?: Record<string, any>,
-  versions?: Record<string, any>[]
+  versions?: Record<string, any>[],
+  proxyUrl?: string | null
 ): Promise<Record<string, any>> {
   let parsed: URL;
   try {
@@ -245,15 +247,19 @@ export async function extractModelPage(
   };
 
   try {
-    const response = await fetch(modelUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    const response = await appFetch(
+      modelUrl,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(35000),
       },
-      redirect: "follow",
-      signal: AbortSignal.timeout(35000),
-    });
+      proxyUrl
+    );
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status} ${response.statusText}`);
