@@ -152,20 +152,14 @@ const DETAIL_STYLES = `
   overflow-y: auto;
 }
 
-.overview-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
-  gap: 20px;
-  align-items: start;
-}
 .notes-card {
-  background: var(--bg-elevated);
-  border: 1px solid rgba(155, 112, 208, 0.35);
-  border-radius: 8px;
-  padding: 14px;
-  margin-bottom: 16px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(155, 112, 208, 0.45);
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 20px;
 }
-.notes-card h3 { font-size: 14px; margin-bottom: 6px; color: #e5d4fc; }
+.notes-card h2 { font-size: 17px; margin-bottom: 8px; color: #e5d4fc; }
 .notes-body { white-space: pre-wrap; font-size: 13px; color: var(--text-primary); }
 .description-body { line-height: 1.7; overflow-wrap: anywhere; font-size: 14px; }
 .description-body img { max-width: 100%; height: auto; border-radius: 6px; }
@@ -183,8 +177,28 @@ const DETAIL_STYLES = `
   vertical-align: top;
   overflow-wrap: anywhere;
 }
-.details-table th { width: 118px; color: var(--text-secondary); font-weight: 500; }
+.details-table th { width: 165px; color: var(--text-secondary); font-weight: 500; }
 .details-table tr:last-child th, .details-table tr:last-child td { border-bottom: 0; }
+.detail-job-box {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+}
+.detail-progress-track {
+  height: 7px;
+  background: var(--bg-canvas);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.detail-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent-iris), #58b8ac);
+  transition: width 0.25s ease;
+}
 
 .stats-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .stat-cell {
@@ -229,8 +243,8 @@ const DETAIL_STYLES = `
 }
 #viewer img { max-width: 95%; max-height: 95%; object-fit: contain; }
 
-@media (max-width: 920px) {
-  .overview-grid { grid-template-columns: 1fr; }
+@media (max-width: 720px) {
+  .details-table th { width: 118px; }
 }
 `;
 
@@ -397,7 +411,12 @@ export function renderLoraDetailView(data: LoraDetailViewData): string {
   <div class="detail-actions">
     <a class="btn" href="/downloads/index.html">&larr; Back to Library</a>
     <button type="button" class="btn btn-primary" id="toggle-edit-btn">Edit Details</button>
-    <a class="btn btn-teal" href="/lora/${encodeURIComponent(data.entryId)}/export.zip" download>Download ZIP</a>
+    <button type="button" class="btn" id="repair-lora-btn" ${
+      data.storageType === "external" || !data.civitaiModelId
+        ? 'disabled title="Available for Civitai-linked managed LoRA archives"'
+        : ""
+    }>Update / Repair LoRA</button>
+    <button type="button" class="btn btn-teal" id="export-zip-btn">Export ZIP</button>
     <button type="button" class="btn" id="copy-comfy-btn" ${data.hasSafetensors ? "" : 'disabled title="No local .safetensors file in this archive"'}>Copy Safetensors to ComfyUI</button>
     <button type="button" class="btn btn-danger" id="remove-comfy-btn" ${data.hasSafetensors ? "" : 'disabled title="No local .safetensors file in this archive"'}>Remove from ComfyUI</button>
     ${
@@ -405,6 +424,14 @@ export function renderLoraDetailView(data: LoraDetailViewData): string {
         ? `<a class="btn" href="${escapeHtml(data.civitaiUrl)}" target="_blank" rel="noopener noreferrer">Open on Civitai</a>`
         : ""
     }
+  </div>
+  <div id="detail-job-box" class="detail-job-box" hidden>
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
+      <strong id="detail-job-title">Updating / Repairing LoRA...</strong>
+      <span id="detail-job-pct" class="small-meta tabular-nums">0%</span>
+    </div>
+    <div id="detail-job-msg" class="small-meta" style="margin-top:4px;"></div>
+    <div class="detail-progress-track"><div id="detail-job-fill" class="detail-progress-fill"></div></div>
   </div>
   <div id="detail-status" class="status-banner" role="status" style="margin-bottom:12px;"></div>
   <div class="detail-title-row">
@@ -487,19 +514,19 @@ ${versionSections}
   <ul class="checkpoint-list">${checkpointsListHtml}</ul>
 </section>
 
-<section class="overview-grid">
-  <div class="card">
-    <div id="curator-notes-card" class="notes-card" ${data.localEdits.custom_notes ? "" : "hidden"}>
-      <h3>Curator Notes</h3>
-      <div id="curator-notes-text" class="notes-body">${escapeHtml(data.localEdits.custom_notes || "")}</div>
-    </div>
-    <h2 style="font-size:17px;margin-bottom:10px;">Model Description</h2>
-    <div class="description-body">${data.descriptionHtml}</div>
-  </div>
-  <aside class="card">
-    <h2 style="font-size:17px;margin-bottom:10px;">Model Details</h2>
-    <div id="selectedVersionDetails">${initialDetailsTable}</div>
-  </aside>
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="font-size:17px;margin-bottom:10px;">LoRA Details</h2>
+  <div id="selectedVersionDetails">${initialDetailsTable}</div>
+</section>
+
+<section id="curator-notes-card" class="notes-card" ${data.localEdits.custom_notes ? "" : "hidden"}>
+  <h2>Curator Notes</h2>
+  <div id="curator-notes-text" class="notes-body">${escapeHtml(data.localEdits.custom_notes || "")}</div>
+</section>
+
+<section class="card" style="margin-bottom:20px;">
+  <h2 style="font-size:17px;margin-bottom:10px;">LoRA Description</h2>
+  <div class="description-body">${data.descriptionHtml}</div>
 </section>
 
 <div id="viewer" onclick="closeViewer()"><img id="viewerImage" src="" referrerpolicy="no-referrer" alt=""></div>
@@ -507,6 +534,7 @@ ${versionSections}
 
   const extraScripts = `<script>
 const ENTRY_ID = ${safeJsonForHtml(data.entryId)};
+let CURRENT_DISPLAY_NAME = ${safeJsonForHtml(data.displayName)};
 const $ = id => document.getElementById(id);
 
 function setDetailStatus(msg, tone = '') {
@@ -579,6 +607,7 @@ $('edit-metadata-form').addEventListener('submit', async (ev) => {
     const payload = await res.json();
     if (!res.ok || !payload.success) throw new Error(payload.error || 'Could not save metadata.');
 
+    CURRENT_DISPLAY_NAME = payload.name;
     $('detail-display-name').textContent = payload.name;
     document.title = payload.name + ' · Anime LoRA Library';
     $('detail-franchise-label').textContent = payload.franchise;
@@ -659,6 +688,61 @@ $('remove-comfy-btn').addEventListener('click', async () => {
     setDetailStatus(err.message, 'error');
   } finally {
     btn.disabled = false;
+  }
+});
+
+// Export ZIP with destination picker
+$('export-zip-btn').addEventListener('click', () => {
+  window.appExportZip(ENTRY_ID, CURRENT_DISPLAY_NAME);
+});
+
+// Single-LoRA Update / Repair
+$('repair-lora-btn').addEventListener('click', async () => {
+  const btn = $('repair-lora-btn');
+  const box = $('detail-job-box');
+  btn.disabled = true;
+  setDetailStatus('Queueing Update / Repair for this LoRA...');
+  try {
+    const res = await fetch('/library-maintenance', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'update', entry_id: ENTRY_ID })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Could not queue repair/update job.');
+    const jobId = data.job_id;
+    box.hidden = false;
+    setDetailStatus('Update / Repair running in background (Job ' + jobId + ')...');
+
+    const pollTimer = setInterval(async () => {
+      try {
+        const jRes = await fetch('/download-jobs?job_id=' + encodeURIComponent(jobId), { cache: 'no-store' });
+        const jData = await jRes.json();
+        const job = jData.job || {};
+        const pct = Math.max(0, Math.min(100, Number(job.progress_percent || 0)));
+        $('detail-job-title').textContent = 'Update / Repair · ' + String(job.status || 'running').toUpperCase();
+        $('detail-job-pct').textContent = pct + '%';
+        $('detail-job-msg').textContent = job.message || '';
+        $('detail-job-fill').style.width = pct + '%';
+
+        if (job.status === 'completed') {
+          clearInterval(pollTimer);
+          setDetailStatus('LoRA updated & repaired successfully. Reloading...', 'success');
+          setTimeout(() => location.reload(), 800);
+        } else if (job.status === 'failed' || job.status === 'cancelled') {
+          clearInterval(pollTimer);
+          btn.disabled = false;
+          setDetailStatus(job.error || job.message || 'Repair / update stopped.', 'error');
+        }
+      } catch (pollErr) {
+        clearInterval(pollTimer);
+        btn.disabled = false;
+        setDetailStatus(pollErr.message || 'Could not poll job progress.', 'error');
+      }
+    }, 900);
+  } catch (err) {
+    btn.disabled = false;
+    setDetailStatus(err.message, 'error');
   }
 });
 </script>`;

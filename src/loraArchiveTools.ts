@@ -487,7 +487,7 @@ export function buildLibraryViewData(
     settings: {
       apiKeyConfigured: Boolean(String(settings.api_key || "").trim()),
       matureEnabled,
-      downloadModelFiles: Boolean(settings?.download?.model_files ?? false),
+      downloadModelFiles: Boolean(settings?.download?.model_files ?? true),
       proxyConfigured: Boolean(String(settings.proxy_url || "").trim()),
       comfyuiDirectory: String(settings.comfyui_lora_directory || "").trim(),
       downloadDirectory: paths.downloads,
@@ -1075,7 +1075,7 @@ export function buildManageViewData(
     settings: {
       apiKeyConfigured: Boolean(String(settings.api_key || "").trim()),
       matureEnabled: settings?.content_preferences?.mature_content_enabled === true,
-      downloadModelFiles: Boolean(settings?.download?.model_files ?? false),
+      downloadModelFiles: Boolean(settings?.download?.model_files ?? true),
       downloadImages: Boolean(settings?.download?.images ?? true),
       downloadDescriptions: Boolean(settings?.download?.descriptions ?? true),
       downloadDirectory: paths.downloads,
@@ -1862,11 +1862,14 @@ function buildContentDispositionAttachment(filename: string): string {
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 }
 
-export async function streamLoraArchiveZip(
+async function prepareLoraArchiveBundle(
   entry: Record<string, any>,
-  paths: LibraryPathsContext,
-  res: Response
-): Promise<void> {
+  paths: LibraryPathsContext
+): Promise<{
+  zipBaseName: string;
+  files: Array<{ absPath: string; relPosix: string }>;
+  externalIndexPath: string | null;
+}> {
   const entryId = String(entry.id || "");
   const root = path.resolve(resolveEntryStoragePath(entry, paths.downloads));
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
@@ -1874,7 +1877,8 @@ export async function streamLoraArchiveZip(
   }
 
   const localEdits = readLocalEdits(entry, paths);
-  const zipBaseName = safeName(localEdits.display_name || entry.name || path.basename(root)) || "lora_archive";
+  const zipBaseName =
+    safeName(localEdits.display_name || entry.name || path.basename(root)) || "lora_archive";
 
   if (
     entry.storage_type !== "external" &&
@@ -1906,13 +1910,17 @@ export async function streamLoraArchiveZip(
     throw new Error("This archive folder does not contain any exportable files.");
   }
 
-  const dispositionHeader = buildContentDispositionAttachment(`${zipBaseName}.zip`);
+  return { zipBaseName, files, externalIndexPath };
+}
 
-  res.status(200);
-  res.setHeader("Content-Type", "application/zip");
-  res.setHeader("Content-Disposition", dispositionHeader);
-  res.setHeader("Cache-Control", "no-store");
-
+async function writeZipBundleToWritable(
+  bundle: {
+    zipBaseName: string;
+    files: Array<{ absPath: string; relPosix: string }>;
+    externalIndexPath: string | null;
+  },
+  writable: NodeJS.WritableStream & { writableFinished?: boolean }
+): Promise<void> {
   const archive = new ZipArchive({ zlib: { level: 6 } });
 
   await new Promise<void>((resolve, reject) => {
@@ -1930,24 +1938,95 @@ export async function streamLoraArchiveZip(
       }
     });
     archive.on("error", (err: Error) => done(err));
-    res.on("error", (err: Error) => done(err));
-    res.on("finish", () => done());
-    res.on("close", () => {
-      if (res.writableFinished) {
+    writable.on("error", (err: Error) => done(err));
+    writable.on("finish", () => done());
+    writable.on("close", () => {
+      if (writable.writableFinished) {
         done();
       }
     });
 
-    archive.pipe(res);
+    archive.pipe(writable);
 
-    for (const file of files) {
-      archive.file(file.absPath, { name: `${zipBaseName}/${file.relPosix}` });
+    for (const file of bundle.files) {
+      archive.file(file.absPath, { name: `${bundle.zipBaseName}/${file.relPosix}` });
     }
 
-    if (externalIndexPath) {
-      archive.file(externalIndexPath, { name: `${zipBaseName}/index.html` });
+    if (bundle.externalIndexPath) {
+      archive.file(bundle.externalIndexPath, { name: `${bundle.zipBaseName}/index.html` });
     }
 
     archive.finalize().catch((err: unknown) => done(err));
   });
+}
+
+export async function streamLoraArchiveZip(
+  entry: Record<string, any>,
+  paths: LibraryPathsContext,
+  res: Response,
+  requestedFilename?: string
+): Promise<void> {
+  const bundle = await prepareLoraArchiveBundle(entry, paths);
+  const rawName = requestedFilename ? path.basename(requestedFilename.trim()) : "";
+  const cleanedRequested = rawName
+    ? safeName(rawName.replace(/\.zip$/i, ""))
+    : "";
+  const downloadFilename = `${cleanedRequested || bundle.zipBaseName}.zip`;
+  const dispositionHeader = buildContentDispositionAttachment(downloadFilename);
+
+  res.status(200);
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", dispositionHeader);
+  res.setHeader("Cache-Control", "no-store");
+
+  await writeZipBundleToWritable(bundle, res);
+}
+
+export async function exportLoraArchiveZipToFile(
+  entry: Record<string, any>,
+  paths: LibraryPathsContext,
+  destinationInput: string,
+  requestedFilename?: string
+): Promise<{ path: string; filename: string; size: number }> {
+  const destRaw = String(destinationInput || "").trim().replace(/^["']+|["']+$/g, "").trim();
+  if (!destRaw) {
+    throw new Error("Choose a destination folder first.");
+  }
+  const expanded = destRaw.startsWith("~")
+    ? path.join(process.env.USERPROFILE || process.env.HOME || "", destRaw.slice(1))
+    : destRaw;
+  const destDir = path.resolve(expanded);
+  if (!fs.existsSync(destDir) || !fs.statSync(destDir).isDirectory()) {
+    throw new Error(`Destination folder does not exist: ${destDir}`);
+  }
+
+  const bundle = await prepareLoraArchiveBundle(entry, paths);
+  const rawBase = requestedFilename
+    ? safeName(path.basename(requestedFilename.trim()).replace(/\.zip$/i, ""))
+    : "";
+  const finalFilename = `${rawBase || bundle.zipBaseName}.zip`;
+  const finalPath = path.resolve(destDir, finalFilename);
+  if (!isSubPath(finalPath, destDir) || finalPath === destDir) {
+    throw new Error("Invalid export filename or destination folder.");
+  }
+
+  const tmpPath = path.join(destDir, `.${finalFilename}.${Date.now()}.tmp`);
+  const outStream = fs.createWriteStream(tmpPath);
+  try {
+    await writeZipBundleToWritable(bundle, outStream);
+    fs.renameSync(tmpPath, finalPath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+
+  return {
+    path: finalPath,
+    filename: finalFilename,
+    size: fs.statSync(finalPath).size,
+  };
 }

@@ -461,7 +461,7 @@ export async function updateEntry(
     }
   }
 
-  const downloadModelFiles = Boolean(settings?.download?.model_files ?? false);
+  const downloadModelFiles = Boolean(settings?.download?.model_files ?? true);
   const downloadImages = Boolean(settings?.download?.images ?? true);
 
   const completed: string[] = [];

@@ -48,6 +48,7 @@ import {
   buildLibraryViewData,
   buildLoraDetailViewData,
   buildManageViewData,
+  exportLoraArchiveZipToFile,
   importFromCivitaiJsonAction,
   importUploadedFilesAction,
   LibraryPathsContext,
@@ -400,7 +401,7 @@ export function initializeData(): void {
       browser: { headless: false },
       download: {
         images: true,
-        model_files: false,
+        model_files: true,
         descriptions: true,
       },
       content_preferences: { mature_content_enabled: false },
@@ -413,7 +414,7 @@ export function initializeData(): void {
     if (!currentSettings.download || typeof currentSettings.download !== "object") {
       currentSettings.download = {
         images: true,
-        model_files: false,
+        model_files: true,
         descriptions: true,
       };
       dirty = true;
@@ -423,7 +424,7 @@ export function initializeData(): void {
         dirty = true;
       }
       if (currentSettings.download.model_files === undefined) {
-        currentSettings.download.model_files = false;
+        currentSettings.download.model_files = true;
         dirty = true;
       }
       if (currentSettings.download.descriptions === undefined) {
@@ -486,10 +487,10 @@ export function getAppSettings(): Record<string, any> {
   return {
     success: true,
     mature_content_enabled: matureContentEnabled(settings),
-    download_model_files: Boolean(downloadPrefs.model_files ?? false),
+    download_model_files: Boolean(downloadPrefs.model_files ?? true),
     download: {
       images: Boolean(downloadPrefs.images ?? true),
-      model_files: Boolean(downloadPrefs.model_files ?? false),
+      model_files: Boolean(downloadPrefs.model_files ?? true),
       descriptions: Boolean(downloadPrefs.descriptions ?? true),
     },
     api_key_configured: Boolean(String(rawSettings.api_key || settings.api_key || "").trim()),
@@ -532,7 +533,7 @@ export function updateDownloadPreferences(prefs: {
   const settings = readSettingsRaw();
   settings.download ??= {
     images: true,
-    model_files: false,
+    model_files: true,
     descriptions: true,
   };
 
@@ -551,10 +552,10 @@ export function updateDownloadPreferences(prefs: {
     success: true,
     download: {
       images: Boolean(settings.download.images ?? true),
-      model_files: Boolean(settings.download.model_files ?? false),
+      model_files: Boolean(settings.download.model_files ?? true),
       descriptions: Boolean(settings.download.descriptions ?? true),
     },
-    download_model_files: Boolean(settings.download.model_files ?? false),
+    download_model_files: Boolean(settings.download.model_files ?? true),
   };
 }
 
@@ -1815,7 +1816,7 @@ export async function addCharacter(
   const downloadSettings = settings.download || {};
   const downloadOptions = {
     images: Boolean(downloadSettings.images ?? true),
-    model_files: Boolean(downloadSettings.model_files ?? false),
+    model_files: Boolean(downloadSettings.model_files ?? true),
     descriptions: Boolean(downloadSettings.descriptions ?? true),
   };
 
@@ -2699,6 +2700,7 @@ export function chooseDestinationFolder(): Record<string, any> {
       cancelled: !selected,
       folder: selected || "",
       path: selected || "",
+      destination: selected || "",
     };
   }
   throw new Error(
@@ -3018,11 +3020,33 @@ export function importUploadedFiles(params: {
   return res;
 }
 
-export async function exportLoraArchiveZip(entryId: string, res: Response): Promise<void> {
+export async function exportLoraArchiveZip(
+  entryId: string,
+  res: Response,
+  requestedFilename?: string
+): Promise<void> {
   const match = findLibraryEntry(entryId);
   if (!match) {
     throw new Error("The requested LoRA archive was not found.");
   }
-  await streamLoraArchiveZip(match.character, getPathsContext(), res);
+  await streamLoraArchiveZip(match.character, getPathsContext(), res, requestedFilename);
+}
+
+export async function exportLoraArchiveZipToFolder(
+  entryId: string,
+  destinationDir: string,
+  requestedFilename?: string
+): Promise<{ success: boolean; path: string; filename: string; size: number }> {
+  const match = findLibraryEntry(entryId);
+  if (!match) {
+    throw new Error("The requested LoRA archive was not found.");
+  }
+  const res = await exportLoraArchiveZipToFile(
+    match.character,
+    getPathsContext(),
+    destinationDir,
+    requestedFilename
+  );
+  return { success: true, ...res };
 }
 

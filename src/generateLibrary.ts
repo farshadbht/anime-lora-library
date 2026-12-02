@@ -1075,11 +1075,11 @@ async function loadDownloadPreferences() {
     const response = await fetch("/app-settings");
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || "Could not load settings.");
-    const enabled = result.download_model_files === true;
+    const enabled = result.download_model_files !== false;
     modelFilesToggle.checked = enabled;
     modelFilesStatus.textContent = enabled
-      ? "Model weight file downloads are ON. Civitai downloads and repairs will include .safetensors / .ckpt files."
-      : "Model weight file downloads are OFF by default. Civitai downloads keep metadata and preview images only.";
+      ? "Model weight file downloads are ON by default. Civitai downloads and repairs will include .safetensors / .ckpt files."
+      : "Model weight file downloads are OFF. Civitai downloads keep metadata and preview images only.";
   } catch (error) { modelFilesStatus.textContent = "ERROR: " + error.message; }
 }
 modelFilesToggle.addEventListener("change", async () => {

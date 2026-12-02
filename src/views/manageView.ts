@@ -122,6 +122,26 @@ const MANAGE_STYLES = `
   color: #f1dba5;
   background: rgba(199, 156, 73, 0.12);
 }
+.maint-job-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+}
+.maint-progress-track {
+  height: 7px;
+  background: var(--bg-canvas);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.maint-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent-iris), #58b8ac);
+  transition: width 0.25s ease;
+}
 
 @media (max-width: 820px) {
   .manage-shell { grid-template-columns: 1fr; }
@@ -196,7 +216,9 @@ export function renderManageView(data: ManageViewData): string {
                   )})'>Restore</button>`
                 : a.entryId
                   ? `<a class="btn btn-sm" href="/lora/${encodeURIComponent(a.entryId)}">Open</a>
-                     <a class="btn btn-sm" href="/lora/${encodeURIComponent(a.entryId)}/export.zip" download>ZIP</a>`
+                     <button type="button" class="btn btn-sm" onclick='window.appExportZip(${safeJsonForHtml(
+                       a.entryId
+                     )}, ${safeJsonForHtml(a.name)})'>Export ZIP</button>`
                   : ""
             }
             <button type="button" class="btn btn-sm btn-danger" onclick='deleteArchiveForever(${safeJsonForHtml(
@@ -242,7 +264,7 @@ export function renderManageView(data: ManageViewData): string {
         <p class="muted" style="margin-top:0;">If direct Civitai downloads are region-blocked on this cloud host (HTTP 451), upload local LoRA folders or .zip archives via the Import tab, paste Civitai JSON, or configure an outbound HTTP/HTTPS Proxy URL in Settings.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn-primary" onclick="switchManageTab('import')">Go to Import</button>
-          <button type="button" class="btn" onclick="switchManageTab('settings')">Configure Settings &amp; Proxy</button>
+          <button type="button" class="btn" onclick="switchManageTab('settings')">Health Check, Repair &amp; Settings</button>
           <a class="btn" href="/downloads">Open Download Center</a>
         </div>
       </div>
@@ -439,12 +461,41 @@ export function renderManageView(data: ManageViewData): string {
 
     <!-- SETTINGS -->
     <section class="manage-panel" id="panel-settings" hidden>
+      <div class="card" id="health-repair-card">
+        <h2 style="font-size:16px;margin-bottom:6px;">Main Library Health Check &amp; Update / Repair</h2>
+        <p class="muted" style="margin-top:0;">Verify local archive folders, <code>.safetensors</code> integrity, metadata, and Civitai availability, or update &amp; repair all indexed LoRAs in one pass.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+          <button type="button" class="btn btn-primary" id="main-health-check-btn" onclick="runMainHealthCheck()">Run Main Health Check</button>
+          <button type="button" class="btn btn-teal" id="settings-repair-all-btn" onclick="runSettingsMaintenance('update')">Repair / Update All LoRAs</button>
+          <button type="button" class="btn" id="settings-queue-check-btn" onclick="runSettingsMaintenance('check')">Queue Background Check</button>
+          <a class="btn" href="/downloads">Download Center</a>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+          <input type="checkbox" id="health-check-remote" checked>
+          Check remote Civitai API availability &amp; updates (slower, thorough)
+        </label>
+        <div id="settings-maint-job-box" class="maint-job-box" hidden>
+          <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
+            <strong id="settings-maint-job-title">Running maintenance...</strong>
+            <span id="settings-maint-job-pct" class="small-meta tabular-nums">0%</span>
+          </div>
+          <div id="settings-maint-job-msg" class="small-meta" style="margin-top:4px;"></div>
+          <div class="maint-progress-track"><div id="settings-maint-job-fill" class="maint-progress-fill"></div></div>
+        </div>
+        <div id="health-report-box" hidden style="margin-top:14px;">
+          <div class="scan-summary-bar">
+            <span id="health-summary-text" class="small-meta tabular-nums"></span>
+          </div>
+          <div id="health-issues-list" style="overflow-x:auto;"></div>
+        </div>
+      </div>
+
       <div class="card">
         <h2 style="font-size:16px;margin-bottom:10px;">Download Preferences</h2>
         <div class="toggle-line">
           <div>
             <strong>Download Model Weight Files (.safetensors)</strong>
-            <span>Off by default to keep cloud workspace storage lightweight and save metadata + previews first.</span>
+            <span>On by default so Civitai downloads and repairs include .safetensors weight files. Mature 18+ content remains unchecked by default.</span>
           </div>
           <input type="checkbox" id="pref-model-files" ${settings.downloadModelFiles ? "checked" : ""}>
         </div>
@@ -1145,6 +1196,150 @@ window.downloadWindowsExe = async function(variant = 'portable') {
   } finally {
     setupBtn.disabled = false;
     portableBtn.disabled = false;
+  }
+};
+
+// Main Health Check & Repair / Update in Settings
+let settingsMaintPoll = null;
+function startSettingsJobPoll(jobId, labelPrefix, refreshHealthAfter = false) {
+  const box = $('settings-maint-job-box');
+  box.hidden = false;
+  if (settingsMaintPoll) clearInterval(settingsMaintPoll);
+  settingsMaintPoll = setInterval(async () => {
+    try {
+      const jRes = await fetch('/download-jobs?job_id=' + encodeURIComponent(jobId), { cache: 'no-store' });
+      const jData = await jRes.json();
+      const job = jData.job || {};
+      const pct = Math.max(0, Math.min(100, Number(job.progress_percent || 0)));
+      $('settings-maint-job-title').textContent = labelPrefix + ' · ' + String(job.status || 'running').toUpperCase();
+      $('settings-maint-job-pct').textContent = pct + '%';
+      $('settings-maint-job-msg').textContent = job.message || '';
+      $('settings-maint-job-fill').style.width = pct + '%';
+
+      if (job.status === 'completed') {
+        clearInterval(settingsMaintPoll);
+        settingsMaintPoll = null;
+        setManageStatus(job.message || (labelPrefix + ' completed.'), 'success');
+        if (refreshHealthAfter) {
+          runMainHealthCheck();
+        }
+      } else if (job.status === 'failed' || job.status === 'cancelled') {
+        clearInterval(settingsMaintPoll);
+        settingsMaintPoll = null;
+        setManageStatus(job.error || job.message || (labelPrefix + ' stopped.'), 'error');
+      }
+    } catch (err) {
+      clearInterval(settingsMaintPoll);
+      settingsMaintPoll = null;
+      setManageStatus(err.message || 'Could not poll maintenance progress.', 'error');
+    }
+  }, 900);
+}
+
+window.runSettingsMaintenance = async function(action, entryId = null) {
+  const label = action === 'check' ? 'Background Health Check' : 'Repair / Update';
+  setManageStatus(action === 'check' ? 'Queueing background health check...' : 'Queueing Repair / Update...');
+  try {
+    const body = entryId ? { action, entry_id: entryId } : { action };
+    const res = await fetch('/library-maintenance', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Could not queue maintenance job.');
+    setManageStatus(label + ' started (Job ' + data.job_id + ').', 'success');
+    startSettingsJobPoll(data.job_id, label, action === 'update');
+  } catch (err) {
+    setManageStatus(err.message, 'error');
+  }
+};
+
+window.runMainHealthCheck = async function() {
+  const btn = $('main-health-check-btn');
+  const box = $('health-report-box');
+  const summaryEl = $('health-summary-text');
+  const listEl = $('health-issues-list');
+  const checkRemote = Boolean($('health-check-remote')?.checked);
+
+  btn.disabled = true;
+  setManageStatus(
+    checkRemote
+      ? 'Running main library health check (local integrity + Civitai availability)...'
+      : 'Running local library health check...'
+  );
+  try {
+    const res = await fetch('/library-health', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ check_remote: checkRemote })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Health check failed.');
+
+    box.hidden = false;
+    summaryEl.textContent =
+      'Checked ' + (data.checked_entries || 0) + ' LoRA(s) · ' +
+      (data.healthy_entries || 0) + ' healthy · ' +
+      (data.issue_count || 0) + ' issue(s) found';
+
+    const issues = Array.isArray(data.issues) ? data.issues : [];
+    if (!issues.length) {
+      listEl.innerHTML = '<div class="small-meta" style="color:#a9e9dd;">All indexed LoRAs passed the health check with zero issues.</div>';
+      setManageStatus('Main health check complete: all ' + (data.checked_entries || 0) + ' LoRA(s) are healthy.', 'success');
+      return;
+    }
+
+    const table = document.createElement('table');
+    table.className = 'item-table';
+    const thead = document.createElement('thead');
+    thead.innerHTML = '<tr><th>LoRA Model</th><th>Franchise</th><th>Issue</th><th>Details</th><th>Action</th></tr>';
+    const tbody = document.createElement('tbody');
+
+    for (const item of issues) {
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td');
+      const a = document.createElement('a');
+      a.href = '/lora/' + encodeURIComponent(item.entry_id || '');
+      a.innerHTML = '<strong></strong>';
+      a.querySelector('strong').textContent = item.name || item.entry_id || 'Unknown';
+      tdName.appendChild(a);
+
+      const tdFranchise = document.createElement('td');
+      tdFranchise.textContent = item.franchise || '—';
+
+      const tdIssue = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'scan-badge missing';
+      badge.textContent = String(item.issue || 'issue');
+      tdIssue.appendChild(badge);
+
+      const tdDetails = document.createElement('td');
+      tdDetails.className = 'small-meta';
+      tdDetails.textContent = [item.details, item.path].filter(Boolean).join(' · ') || '—';
+
+      const tdAct = document.createElement('td');
+      const repairBtn = document.createElement('button');
+      repairBtn.type = 'button';
+      repairBtn.className = 'btn btn-sm btn-primary';
+      repairBtn.textContent = 'Repair LoRA';
+      repairBtn.addEventListener('click', () => runSettingsMaintenance('update', item.entry_id));
+      tdAct.appendChild(repairBtn);
+
+      tr.append(tdName, tdFranchise, tdIssue, tdDetails, tdAct);
+      tbody.appendChild(tr);
+    }
+
+    table.append(thead, tbody);
+    listEl.replaceChildren(table);
+    setManageStatus(
+      'Health check finished: found ' + issues.length + ' issue(s) across ' + (data.checked_entries || 0) + ' LoRA(s).',
+      'warning'
+    );
+  } catch (err) {
+    setManageStatus(err.message, 'error');
+  } finally {
+    btn.disabled = false;
   }
 };
 </script>`;

@@ -615,7 +615,9 @@ export function renderLibraryView(data: LibraryViewData): string {
             <td>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <a class="btn btn-sm" href="${escapeHtml(e.detailUrl)}">Open</a>
-                <a class="btn btn-sm" href="${escapeHtml(e.exportZipUrl)}" download>ZIP</a>
+                <button type="button" class="btn btn-sm" onclick='window.appExportZip(${safeJsonForHtml(
+                  e.id
+                )}, ${safeJsonForHtml(e.name)})'>Export ZIP</button>
               </div>
             </td>
           </tr>`;
@@ -668,8 +670,7 @@ export function renderLibraryView(data: LibraryViewData): string {
     </div>
   </div>
   <div class="lib-head-actions">
-    <button type="button" class="btn" onclick='runMaintenance("check", null)'>Library Health Check</button>
-    <button type="button" class="btn" onclick='runMaintenance("update", null)'>Repair / Update All</button>
+    <a class="btn" href="/manage#settings">Health Check &amp; Settings</a>
     <a class="btn" href="/downloads">Download Center</a>
   </div>
 </section>

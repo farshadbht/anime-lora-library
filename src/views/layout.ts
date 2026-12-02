@@ -286,9 +286,20 @@ label.field-label {
   padding: 22px;
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
 }
+.modal-box.modal-box-wide { max-width: 540px; }
 .modal-box h3 { margin: 0 0 8px; font-size: 17px; color: var(--text-primary); }
 .modal-box p { margin: 0 0 16px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.export-option-box {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-top: 10px;
+}
+.export-option-title { font-size: 13px; font-weight: 600; color: var(--text-primary); margin-bottom: 4px; }
+.export-input-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.export-input-row input { flex: 1 1 220px; min-width: 0; }
 
 @media (max-width: 720px) {
   .app-topbar { padding: 0 14px; height: auto; min-height: 56px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
@@ -323,6 +334,36 @@ export const MODAL_MARKUP = `<div id="app-confirm-modal" class="modal-backdrop" 
     <div class="modal-actions">
       <button type="button" class="btn" id="app-modal-no">Cancel</button>
       <button type="button" class="btn btn-danger" id="app-modal-yes">Confirm</button>
+    </div>
+  </div>
+</div>
+<div id="app-export-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="app-export-title">
+  <div class="modal-box modal-box-wide">
+    <h3 id="app-export-title">Export LoRA ZIP</h3>
+    <p id="app-export-subtitle" style="margin-bottom:12px;">Choose where to save this LoRA archive (.zip).</p>
+    <div>
+      <label class="field-label" for="app-export-filename">ZIP File Name</label>
+      <input type="text" id="app-export-filename" style="width:100%;" placeholder="lora_archive.zip">
+    </div>
+    <div class="export-option-box">
+      <div class="export-option-title">Choose File Save Location (Save As)</div>
+      <div class="small-meta">Pick the exact folder &amp; file name via your computer's Save dialog, or download via your browser.</div>
+      <div class="export-input-row">
+        <button type="button" class="btn btn-teal" id="app-export-save-as-btn">Choose Save Location...</button>
+      </div>
+    </div>
+    <div class="export-option-box">
+      <div class="export-option-title">Export Directly to a Folder on Host</div>
+      <div class="small-meta">Write the ZIP archive straight into a folder path without going through browser downloads.</div>
+      <div class="export-input-row">
+        <input type="text" id="app-export-folder" placeholder="C:\\Exports or /path/to/export-folder">
+        <button type="button" class="btn" id="app-export-browse-btn">Browse...</button>
+        <button type="button" class="btn btn-primary" id="app-export-folder-btn">Export to Folder</button>
+      </div>
+    </div>
+    <div id="app-export-status" class="status-banner" role="status" style="margin-top:12px;"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="app-export-close">Close</button>
     </div>
   </div>
 </div>`;
@@ -400,6 +441,160 @@ window.appCopyText = async function(text, button) {
   } catch {
     return false;
   }
+};
+window.appExportZip = function(entryId, suggestedName) {
+  const modal = document.getElementById('app-export-modal');
+  const subtitleEl = document.getElementById('app-export-subtitle');
+  const fileInput = document.getElementById('app-export-filename');
+  const folderInput = document.getElementById('app-export-folder');
+  const saveAsBtn = document.getElementById('app-export-save-as-btn');
+  const browseBtn = document.getElementById('app-export-browse-btn');
+  const folderBtn = document.getElementById('app-export-folder-btn');
+  const closeBtn = document.getElementById('app-export-close');
+  const statusEl = document.getElementById('app-export-status');
+  if (!modal || !entryId) return;
+
+  const setStatus = (msg, tone = '') => {
+    statusEl.textContent = msg || '';
+    statusEl.className = 'status-banner' + (tone ? ' ' + tone : '');
+  };
+
+  const baseTitle = String(suggestedName || 'lora_archive').trim() || 'lora_archive';
+  const cleanFile = baseTitle.toLowerCase().endsWith('.zip') ? baseTitle : baseTitle + '.zip';
+  subtitleEl.textContent = 'Export "' + baseTitle + '" archive (.zip) — choose a save location or destination folder.';
+  fileInput.value = cleanFile;
+  try {
+    const savedDir = localStorage.getItem('animeLoraLastExportDir') || '';
+    if (savedDir && !folderInput.value.trim()) folderInput.value = savedDir;
+  } catch {}
+  setStatus('');
+
+  const getDesiredFilename = () => {
+    const raw = String(fileInput.value || '').trim() || cleanFile;
+    return raw.toLowerCase().endsWith('.zip') ? raw : raw + '.zip';
+  };
+  const setBusy = busy => {
+    saveAsBtn.disabled = busy;
+    browseBtn.disabled = busy;
+    folderBtn.disabled = busy;
+  };
+
+  const cleanup = () => {
+    modal.classList.remove('open');
+    saveAsBtn.onclick = null;
+    browseBtn.onclick = null;
+    folderBtn.onclick = null;
+    closeBtn.onclick = null;
+  };
+
+  closeBtn.onclick = cleanup;
+
+  saveAsBtn.onclick = async () => {
+    const fname = getDesiredFilename();
+    const downloadUrl = '/lora/' + encodeURIComponent(entryId) + '/export.zip?filename=' + encodeURIComponent(fname);
+    if (typeof window.showSaveFilePicker === 'function') {
+      setBusy(true);
+      setStatus('Choose where to save "' + fname + '"...');
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: fname,
+          types: [{ description: 'ZIP Archive', accept: { 'application/zip': ['.zip'] } }]
+        });
+        setStatus('Generating and writing ZIP archive...');
+        const res = await fetch(downloadUrl, { cache: 'no-store' });
+        if (!res.ok) {
+          let errMsg = 'Export failed (HTTP ' + res.status + ').';
+          try { const j = await res.json(); if (j?.error) errMsg = j.error; } catch {}
+          throw new Error(errMsg);
+        }
+        const writable = await handle.createWritable();
+        if (res.body && typeof res.body.pipeTo === 'function') {
+          await res.body.pipeTo(writable);
+        } else {
+          const buf = await res.arrayBuffer();
+          await writable.write(buf);
+          await writable.close();
+        }
+        setStatus('Exported ZIP to "' + (handle.name || fname) + '".', 'success');
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          setStatus('Save cancelled.');
+        } else {
+          setStatus(err?.message || 'Could not export ZIP.', 'error');
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    // Standard browser download fallback
+    setStatus('Starting download for "' + fname + '"...', 'success');
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  browseBtn.onclick = async () => {
+    setBusy(true);
+    setStatus('Opening folder picker...');
+    try {
+      const res = await fetch('/select-destination-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      const data = await res.json();
+      if (!res.ok || (!data.success && !data.cancelled)) {
+        throw new Error(data.error || 'Folder picker unavailable.');
+      }
+      if (data.cancelled) {
+        setStatus('Folder selection cancelled.');
+      } else {
+        const picked = data.folder || data.path || data.destination || '';
+        folderInput.value = picked;
+        try { localStorage.setItem('animeLoraLastExportDir', picked); } catch {}
+        setStatus('Selected folder: ' + picked);
+      }
+    } catch (err) {
+      setStatus(err?.message || 'Folder picker unavailable.', 'warning');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  folderBtn.onclick = async () => {
+    const dest = folderInput.value.trim();
+    const fname = getDesiredFilename();
+    if (!dest) {
+      setStatus('Enter a destination folder path or click Browse first.', 'error');
+      folderInput.focus();
+      return;
+    }
+    setBusy(true);
+    setStatus('Building ZIP archive and saving to "' + dest + '"...');
+    try {
+      const res = await fetch('/lora/' + encodeURIComponent(entryId) + '/export-to-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ destination: dest, filename: fname })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Export to folder failed.');
+      try { localStorage.setItem('animeLoraLastExportDir', dest); } catch {}
+      const mb = (Number(data.size || 0) / (1024 * 1024)).toFixed(2);
+      setStatus('Exported ZIP (' + mb + ' MB) to:\\n' + data.path, 'success');
+    } catch (err) {
+      setStatus(err?.message || 'Export to folder failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  modal.classList.add('open');
 };
 </script>`;
 

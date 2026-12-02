@@ -17,6 +17,7 @@ import {
   DOWNLOAD_JOBS,
   editFranchise,
   exportLoraArchiveZip,
+  exportLoraArchiveZipToFolder,
   findLibraryEntry,
   getAppSettings,
   getCivitaiModelPreviews,
@@ -188,7 +189,9 @@ process.on("unhandledRejection", (reason) => {
 app.get("/lora/:entryId/export.zip", async (req, res) => {
   try {
     const entryId = String(req.params.entryId || "").trim();
-    await exportLoraArchiveZip(entryId, res);
+    const filename =
+      typeof req.query?.filename === "string" ? req.query.filename : undefined;
+    await exportLoraArchiveZip(entryId, res, filename);
   } catch (error) {
     if (!res.headersSent) {
       res.removeHeader("Content-Type");
@@ -197,6 +200,20 @@ app.get("/lora/:entryId/export.zip", async (req, res) => {
     } else if (!res.writableEnded) {
       res.end();
     }
+  }
+});
+
+app.post("/lora/:entryId/export-to-folder", async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", NO_STORE);
+    const entryId = String(req.params.entryId || "").trim();
+    const destination = String(req.body?.destination || "").trim();
+    const filename =
+      typeof req.body?.filename === "string" ? req.body.filename : undefined;
+    const result = await exportLoraArchiveZipToFolder(entryId, destination, filename);
+    res.json(result);
+  } catch (error) {
+    sendJsonError(res, error);
   }
 });
 
