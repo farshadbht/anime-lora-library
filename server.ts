@@ -265,21 +265,28 @@ app.get("/app-assets/:assetName", (req, res) => {
 
 app.get("/download-windows-exe", async (req, res) => {
   try {
-    const exePath = path.resolve(getProjectRoot(), "dist", "AnimeLoRALibrary.exe");
+    const variant = String(req.query?.variant || "").trim().toLowerCase();
+    const downloadName =
+      variant === "setup" ? "AnimeLoRALibrarySetup.exe" : "AnimeLoRALibrary.exe";
+    const preferredPath = path.resolve(getProjectRoot(), "dist", downloadName);
+    const fallbackPath = path.resolve(getProjectRoot(), "dist", "AnimeLoRALibrary.exe");
+    const exePath = fs.existsSync(preferredPath) ? preferredPath : fallbackPath;
+
     if (!fs.existsSync(exePath) || !fs.statSync(exePath).isFile()) {
       const sourceEntry = path.resolve(getProjectRoot(), "server.ts");
       if (!isCompiledBinary() && fs.existsSync(sourceEntry)) {
         await new Promise<void>((resolveBuild, rejectBuild) => {
-          fs.mkdirSync(path.dirname(exePath), { recursive: true });
+          fs.mkdirSync(path.dirname(preferredPath), { recursive: true });
           execFile(
             "bun",
             [
               "build",
               "--compile",
               "--target=bun-windows-x64",
+              "--windows-hide-console",
               sourceEntry,
               "--outfile",
-              exePath,
+              preferredPath,
             ],
             { cwd: getProjectRoot() },
             (err, _stdout, stderr) => {
@@ -293,17 +300,15 @@ app.get("/download-windows-exe", async (req, res) => {
         });
       }
     }
-    if (!fs.existsSync(exePath) || !fs.statSync(exePath).isFile()) {
+    const finalExePath = fs.existsSync(preferredPath) ? preferredPath : fallbackPath;
+    if (!fs.existsSync(finalExePath) || !fs.statSync(finalExePath).isFile()) {
       res.status(404).json({
         success: false,
-        error: "Windows executable has not been built on this host. Run npm run build:exe.",
+        error: "Windows executable has not been built on this host. Run npm run build:setup.",
       });
       return;
     }
-    const stat = fs.statSync(exePath);
-    const variant = String(req.query?.variant || "").trim().toLowerCase();
-    const downloadName =
-      variant === "setup" ? "AnimeLoRALibrarySetup.exe" : "AnimeLoRALibrary.exe";
+    const stat = fs.statSync(finalExePath);
     res.setHeader("Cache-Control", NO_STORE);
 
     if (req.query?.meta === "1") {
@@ -325,13 +330,13 @@ app.get("/download-windows-exe", async (req, res) => {
       const chunkLen = end - start + 1;
       res.setHeader("Content-Type", "application/octet-stream");
       res.setHeader("Content-Length", String(chunkLen));
-      fs.createReadStream(exePath, { start, end }).pipe(res);
+      fs.createReadStream(finalExePath, { start, end }).pipe(res);
       return;
     }
 
     res.setHeader("Content-Type", "application/vnd.microsoft.portable-executable");
     res.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
-    res.sendFile(exePath);
+    res.sendFile(finalExePath);
   } catch (error) {
     if (!res.headersSent) {
       sendJsonError(res, error, 500);

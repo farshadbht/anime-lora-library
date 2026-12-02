@@ -4,10 +4,10 @@ A self-hosted and standalone desktop-ready web application for discovering, orga
 
 ## Features
 
-- **Dynamic Library Studio**: Filter, sort, inspect, edit metadata inline, and export any LoRA entry as a `.zip` archive (`GET /lora/:entryId/export.zip`).
-- **Download Center & Search**: Search Civitai models, queue background downloads (metadata and preview images by default; `.safetensors` model weights toggleable in Settings), and pause/resume/cancel jobs.
-- **Bulk & Offline Imports**: Import existing local folders, upload browser `.zip` or folder trees, or paste raw Civitai API JSON when outbound Civitai access is restricted.
-- **Manage & Settings**: Manage franchises, archives, health checks, ComfyUI folder copies, Civitai API keys, and optional HTTP/HTTPS proxy settings.
+- **Dynamic Library Studio**: Filter, sort, inspect separated LoRA Details and LoRA Description sections, edit metadata inline, update/repair individual LoRAs, and export any LoRA entry as a `.zip` archive to any chosen file location or folder.
+- **Download Center & Search**: Search Civitai models, queue background downloads (`.safetensors` model weights, metadata, and preview images enabled by default; 18+ mature content unchecked by default), and pause/resume/cancel jobs.
+- **Bulk & Offline Imports**: Import existing local folders with automatic category detection, upload browser `.zip` or folder trees, or paste raw Civitai API JSON when outbound Civitai access is restricted.
+- **Manage & Settings**: Run the Main Library Health Check & Repair/Update All suite from Settings, manage franchises and archives, configure ComfyUI folder copies, Civitai API keys, and optional HTTP/HTTPS proxy settings.
 - **Standalone Windows `.exe` & Setup Installer**: Single-file Windows x64 portable (`AnimeLoRALibrary.exe`) and GUI setup installer (`AnimeLoRALibrarySetup.exe`) with embedded assets and catalog seed.
 - **Smart Multilingual Search**: Automatic character & native name discovery across English, Japanese, Simplified Chinese, and Traditional Chinese using free public anime/game databases (AniList, Bangumi, Wikidata) with optional `GEMINI_API_KEY` enhancement.
 
