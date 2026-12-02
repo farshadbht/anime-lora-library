@@ -282,7 +282,7 @@ export function renderManageView(data: ManageViewData): string {
     <!-- CHARACTERS -->
     <section class="manage-panel" id="panel-characters" hidden>
       <div class="card">
-        <h2 style="font-size:16px;margin-bottom:12px;">Move Selected Characters</h2>
+        <h2 style="font-size:16px;margin-bottom:12px;">Bulk Actions for Selected Characters</h2>
         <div class="form-row">
           <div>
             <label class="field-label" for="move-target-franchise">Destination Franchise</label>
@@ -292,8 +292,9 @@ export function renderManageView(data: ManageViewData): string {
             <label class="field-label" for="move-target-type">Type (if creating new)</label>
             <select id="move-target-type">${typeOptions}</select>
           </div>
-          <div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-primary" onclick="bulkMoveSelected()">Move Selected</button>
+            <button type="button" class="btn btn-teal" id="bulk-copy-comfy-btn" onclick="bulkCopyComfySelected()">Copy Selected to ComfyUI</button>
           </div>
         </div>
       </div>
@@ -490,6 +491,33 @@ export function renderManageView(data: ManageViewData): string {
         </div>
       </div>
 
+      <div class="card" id="character-name-repair-card">
+        <h2 style="font-size:16px;margin-bottom:6px;">Character Name Check &amp; Repair (Metadata Normalization)</h2>
+        <p class="muted" style="margin-top:0;">Metadata-only check: inspects each character&rsquo;s display name against its associated Civitai link/model metadata and previews normalized corrections. Does not alter LoRA files, downloads, categories, or other metadata.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+          <button type="button" class="btn btn-primary" id="check-char-names-btn" onclick="runCharacterNameCheck()">Check Character Names</button>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+          <input type="checkbox" id="char-name-refresh-remote">
+          Refresh latest model titles from Civitai API (uses local/cached metadata by default)
+        </label>
+        <div id="char-name-report-box" hidden style="margin-top:14px;">
+          <div class="scan-summary-bar">
+            <span id="char-name-summary-text" class="small-meta tabular-nums"></span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm" id="char-name-select-all-btn" onclick="toggleCharNamePicks(true)">Select All Proposed</button>
+              <button type="button" class="btn btn-sm" id="char-name-clear-all-btn" onclick="toggleCharNamePicks(false)">Deselect All</button>
+              <button type="button" class="btn btn-sm btn-teal" id="char-name-apply-selected-btn" onclick="applySelectedCharNames()">Apply Selected Names</button>
+            </div>
+          </div>
+          <div id="char-name-preview-list" style="overflow-x:auto;"></div>
+          <details id="char-name-other-details" hidden style="margin-top:12px;">
+            <summary id="char-name-other-summary" style="cursor:pointer;font-size:12px;color:var(--text-secondary);"></summary>
+            <div id="char-name-other-list" style="overflow-x:auto;margin-top:8px;"></div>
+          </details>
+        </div>
+      </div>
+
       <div class="card">
         <h2 style="font-size:16px;margin-bottom:10px;">Download Preferences</h2>
         <div class="toggle-line">
@@ -641,6 +669,34 @@ window.bulkMoveSelected = async function() {
     setTimeout(() => location.reload(), 550);
   } catch (err) {
     setManageStatus(err.message, 'error');
+  }
+};
+
+window.bulkCopyComfySelected = async function() {
+  const ids = [...document.querySelectorAll('.char-pick:checked')].map(cb => cb.value);
+  if (!ids.length) {
+    setManageStatus('Select at least one character to copy to ComfyUI.', 'error');
+    return;
+  }
+  const btn = $('bulk-copy-comfy-btn');
+  btn.disabled = true;
+  setManageStatus('Copying .safetensors sequentially to ComfyUI...');
+  try {
+    const res = await fetch('/copy-checkpoints-bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entry_ids: ids })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Could not copy selected LoRAs to ComfyUI.');
+    const copiedList = Array.isArray(data.copied) ? data.copied.join(', ') : '';
+    const skippedCount = Array.isArray(data.skipped) ? data.skipped.length : 0;
+    const extra = (copiedList ? ' Files: ' + copiedList : '') + (skippedCount ? ' (' + skippedCount + ' skipped without .safetensors)' : '');
+    setManageStatus(data.message + extra + ' Destination: ' + data.destination, 'success');
+  } catch (err) {
+    setManageStatus(err.message, 'error');
+  } finally {
+    btn.disabled = false;
   }
 };
 
@@ -1340,6 +1396,245 @@ window.runMainHealthCheck = async function() {
     setManageStatus(err.message, 'error');
   } finally {
     btn.disabled = false;
+  }
+};
+
+// Character Name Check & Repair in Settings
+let lastCharNameItems = [];
+
+window.toggleCharNamePicks = function(checked) {
+  document.querySelectorAll('.char-name-pick').forEach(cb => {
+    if (!cb.disabled) cb.checked = Boolean(checked);
+  });
+};
+
+window.runCharacterNameCheck = async function() {
+  const btn = $('check-char-names-btn');
+  const box = $('char-name-report-box');
+  const summaryEl = $('char-name-summary-text');
+  const listEl = $('char-name-preview-list');
+  const otherDetails = $('char-name-other-details');
+  const otherSummary = $('char-name-other-summary');
+  const otherList = $('char-name-other-list');
+  const refreshRemote = Boolean($('char-name-refresh-remote')?.checked);
+
+  btn.disabled = true;
+  setManageStatus(
+    refreshRemote
+      ? 'Inspecting character names using Civitai API...'
+      : 'Inspecting character names against cached Civitai metadata...'
+  );
+  try {
+    const res = await fetch('/character-names/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_remote: refreshRemote })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Character name check failed.');
+
+    lastCharNameItems = Array.isArray(data.items) ? data.items : [];
+    box.hidden = false;
+    summaryEl.textContent =
+      'Checked ' + (data.checked_count || 0) + ' character(s) · ' +
+      (data.needs_update_count || 0) + ' name update(s) proposed · ' +
+      (data.already_clean_count || 0) + ' clean · ' +
+      (data.skipped_count || 0) + ' skipped (no Civitai link)' +
+      ((data.error_count || 0) ? ' · ' + data.error_count + ' error(s)' : '');
+
+    const actionable = lastCharNameItems.filter(it => it.status === 'needs_update');
+    const otherItems = lastCharNameItems.filter(it => it.status !== 'needs_update');
+
+    $('char-name-select-all-btn').disabled = actionable.length === 0;
+    $('char-name-clear-all-btn').disabled = actionable.length === 0;
+    $('char-name-apply-selected-btn').disabled = actionable.length === 0;
+
+    if (!actionable.length) {
+      listEl.innerHTML = '<div class="small-meta" style="color:#a9e9dd;">All characters with Civitai links already have clean normalized names.</div>';
+    } else {
+      const table = document.createElement('table');
+      table.className = 'item-table';
+      const thead = document.createElement('thead');
+      thead.innerHTML = '<tr><th></th><th>Current Name</th><th>Proposed Name</th><th>Civitai Source</th><th>Action</th></tr>';
+      const tbody = document.createElement('tbody');
+
+      for (const item of actionable) {
+        const tr = document.createElement('tr');
+        tr.dataset.charNameEntry = item.entry_id;
+
+        const tdPick = document.createElement('td');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'char-name-pick';
+        cb.value = item.entry_id;
+        cb.checked = true;
+        tdPick.appendChild(cb);
+
+        const tdCur = document.createElement('td');
+        const curStrong = document.createElement('strong');
+        curStrong.textContent = item.current_name || '';
+        const curMeta = document.createElement('div');
+        curMeta.className = 'small-meta';
+        curMeta.textContent = item.franchise || '';
+        tdCur.append(curStrong, curMeta);
+
+        const tdProp = document.createElement('td');
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'char-name-proposed-input';
+        inp.value = item.proposed_name || '';
+        inp.style.minWidth = '200px';
+        const rawMeta = document.createElement('div');
+        rawMeta.className = 'small-meta';
+        rawMeta.textContent = 'Model title: ' + (item.model_name || '');
+        tdProp.append(inp, rawMeta);
+
+        const tdSrc = document.createElement('td');
+        if (item.civitai_url) {
+          const link = document.createElement('a');
+          link.href = item.civitai_url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = '#' + (item.civitai_model_id || '');
+          tdSrc.appendChild(link);
+        }
+        const badge = document.createElement('div');
+        badge.className = 'small-meta';
+        badge.textContent = item.source === 'civitai_api' ? 'Civitai API' : 'Cached Civitai metadata';
+        tdSrc.appendChild(badge);
+
+        const tdAct = document.createElement('td');
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'btn btn-sm btn-primary';
+        applyBtn.textContent = 'Apply';
+        applyBtn.addEventListener('click', () => applySingleCharName(item.entry_id, inp.value.trim(), applyBtn));
+        tdAct.appendChild(applyBtn);
+
+        tr.append(tdPick, tdCur, tdProp, tdSrc, tdAct);
+        tbody.appendChild(tr);
+      }
+
+      table.append(thead, tbody);
+      listEl.replaceChildren(table);
+    }
+
+    if (otherItems.length > 0) {
+      otherDetails.hidden = false;
+      otherDetails.open = (data.skipped_count || 0) > 0 && actionable.length === 0;
+      otherSummary.textContent = 'Show skipped, error & already-clean entries (' + otherItems.length + ')';
+      const oTable = document.createElement('table');
+      oTable.className = 'item-table';
+      const oHead = document.createElement('thead');
+      oHead.innerHTML = '<tr><th>Character</th><th>Franchise</th><th>Status</th><th>Details</th></tr>';
+      const oBody = document.createElement('tbody');
+      for (const item of otherItems) {
+        const tr = document.createElement('tr');
+        const tdN = document.createElement('td');
+        tdN.textContent = item.current_name || item.entry_id || '';
+        const tdF = document.createElement('td');
+        tdF.textContent = item.franchise || '—';
+        const tdS = document.createElement('td');
+        const b = document.createElement('span');
+        b.className = 'scan-badge ' + (item.status === 'already_clean' ? 'detected' : 'missing');
+        b.textContent = item.status === 'skipped_no_civitai' ? 'Skipped (No Civitai Link)' : item.status === 'already_clean' ? 'Clean' : 'Error';
+        tdS.appendChild(b);
+        const tdR = document.createElement('td');
+        tdR.className = 'small-meta';
+        tdR.textContent = item.reason || '';
+        tr.append(tdN, tdF, tdS, tdR);
+        oBody.appendChild(tr);
+      }
+      oTable.append(oHead, oBody);
+      otherList.replaceChildren(oTable);
+    } else {
+      otherDetails.hidden = true;
+      otherList.replaceChildren();
+    }
+
+    setManageStatus(
+      actionable.length > 0
+        ? 'Name check complete: ' + actionable.length + ' proposed rename(s) ready for review.'
+        : 'Name check complete: checked ' + (data.checked_count || 0) + ' character(s).',
+      actionable.length > 0 ? 'warning' : 'success'
+    );
+  } catch (err) {
+    setManageStatus(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+async function submitCharNameUpdates(updates) {
+  const res = await fetch('/character-names/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ updates })
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) throw new Error(data.error || 'Could not apply character name updates.');
+  return data;
+}
+
+window.applySingleCharName = async function(entryId, newName, btn) {
+  if (!newName) {
+    setManageStatus('Proposed character name cannot be empty.', 'error');
+    return;
+  }
+  const ok = await window.appConfirm(
+    'Confirm Character Rename',
+    'Update character display name to "' + newName + '"? Categories, files, and download status will not be changed.',
+    'Apply Name',
+    false
+  );
+  if (!ok) return;
+  if (btn) btn.disabled = true;
+  try {
+    const data = await submitCharNameUpdates([{ entry_id: entryId, name: newName }]);
+    setManageStatus('Updated character name (' + data.updated_count + ' applied).', 'success');
+    await runCharacterNameCheck();
+  } catch (err) {
+    setManageStatus(err.message, 'error');
+    if (btn) btn.disabled = false;
+  }
+};
+
+window.applySelectedCharNames = async function() {
+  const rows = [...document.querySelectorAll('tr[data-char-name-entry]')].filter(
+    tr => tr.querySelector('.char-name-pick')?.checked
+  );
+  if (!rows.length) {
+    setManageStatus('Select at least one character name update to apply.', 'error');
+    return;
+  }
+  const updates = [];
+  for (const tr of rows) {
+    const entryId = tr.dataset.charNameEntry;
+    const val = tr.querySelector('.char-name-proposed-input')?.value.trim() || '';
+    if (!val) {
+      setManageStatus('Each selected character must have a non-empty proposed name.', 'error');
+      tr.querySelector('.char-name-proposed-input')?.focus();
+      return;
+    }
+    updates.push({ entry_id: entryId, name: val });
+  }
+  const ok = await window.appConfirm(
+    'Apply ' + updates.length + ' Character Name Update(s)',
+    'Rename ' + updates.length + ' selected character(s) using your reviewed names? Categories, LoRA files, and download statuses will remain unchanged.',
+    'Apply Selected',
+    false
+  );
+  if (!ok) return;
+  const applyBtn = $('char-name-apply-selected-btn');
+  applyBtn.disabled = true;
+  setManageStatus('Applying ' + updates.length + ' character name update(s)...');
+  try {
+    const data = await submitCharNameUpdates(updates);
+    setManageStatus('Applied ' + data.updated_count + ' character name update(s).', 'success');
+    await runCharacterNameCheck();
+  } catch (err) {
+    setManageStatus(err.message, 'error');
+    applyBtn.disabled = false;
   }
 };
 </script>`;

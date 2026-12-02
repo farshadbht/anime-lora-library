@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { extractCharacterName } from "./characterNaming.js";
 
 export const CHECKPOINT_EXTENSIONS = new Set([
   ".safetensors",
@@ -224,8 +225,13 @@ function buildCandidate(
 
   const metadataName = groupKind !== "loose_file" ? readModelMetadata(storagePath).name : null;
   if (metadataName) {
-    const normalized = String(metadataName).split("/", 1)[0].trim();
-    if (normalized) {
+    const normalized = extractCharacterName(String(metadataName));
+    if (normalized && normalized !== "Unknown Character") {
+      name = normalized;
+    }
+  } else if (groupKind === "loose_file") {
+    const normalized = extractCharacterName(name);
+    if (normalized && normalized !== "Unknown Character") {
       name = normalized;
     }
   }
@@ -304,7 +310,10 @@ export function scanImportFolder(folder: unknown): {
       const archiveCandidate = buildCandidate(root, root, archiveFiles, "civitai_archive");
       const metadata = readModelMetadata(root);
       if (metadata.name) {
-        archiveCandidate.name = String(metadata.name).split("/", 1)[0].trim();
+        const cleaned = extractCharacterName(String(metadata.name));
+        if (cleaned && cleaned !== "Unknown Character") {
+          archiveCandidate.name = cleaned;
+        }
       }
       if (!isValidCivitaiArchive(root)) {
         warnings.push({
@@ -444,7 +453,10 @@ export function scanImportFolder(folder: unknown): {
           );
           const metadata = readModelMetadata(currentPath);
           if (metadata.name) {
-            archiveCandidate.name = String(metadata.name).split("/", 1)[0].trim();
+            const cleaned = extractCharacterName(String(metadata.name));
+            if (cleaned && cleaned !== "Unknown Character") {
+              archiveCandidate.name = cleaned;
+            }
           }
           if (!isValidCivitaiArchive(currentPath)) {
             warnings.push({

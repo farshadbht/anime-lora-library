@@ -2,6 +2,13 @@
   "version": 1,
   "entries": [
     {
+      "name": "__VerifyTestFranchise__",
+      "type": "Anime / Manga",
+      "aliases": [],
+      "parent": null,
+      "custom": true
+    },
+    {
       "name": "86 - Eighty Six",
       "type": "Anime / Manga",
       "aliases": [],

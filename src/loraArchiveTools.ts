@@ -18,6 +18,7 @@ import {
 import { generateOfflineSite } from "./offlineSite.js";
 import { createModelArchive, safeName, saveDownloadReport, saveJson } from "./organizer.js";
 import { normalizeSearchPreferences, SearchPreferences } from "./multilingualSearch.js";
+import type { CharacterNamingContext } from "./characterNaming.js";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 
@@ -1185,14 +1186,27 @@ export function updateLoraMetadataAction(
 
   writeJsonAtomic(paths.libraryPath, library, 4);
 
-  if (foundEntry.storage_type !== "external") {
+  const resolvedEntryId = String(foundEntry.id || targetId);
+  const cachePage = path.join(paths.pageCachePath, resolvedEntryId, "index.html");
+  if (foundEntry.storage_type === "external") {
+    try {
+      generateExternalModelPage(foundEntry, cachePage);
+    } catch {
+      // non-fatal
+    }
+  } else {
     try {
       const root = resolveEntryStoragePath(foundEntry, paths.downloads);
       if (
         fs.existsSync(path.join(root, "Metadata.json")) &&
         fs.existsSync(path.join(root, "ArchiveIndex.json"))
       ) {
-        generateOfflineSite(root, { entryId: String(foundEntry.id || targetId) });
+        generateOfflineSite(root, { entryId: resolvedEntryId });
+        generateOfflineSite(root, {
+          entryId: resolvedEntryId,
+          outputPath: cachePage,
+          assetUrlPrefix: `/library-files/${encodeURIComponent(resolvedEntryId)}/`,
+        });
       }
     } catch {
       // non-fatal
@@ -1355,7 +1369,7 @@ export async function importFromCivitaiJsonAction(
   },
   paths: LibraryPathsContext,
   settings: Record<string, any>,
-  extractCharacterNameFn: (raw: unknown) => string
+  extractCharacterNameFn: (raw: unknown, context?: CharacterNamingContext) => string
 ): Promise<Record<string, any>> {
   const animeInput = String(params.anime || "").trim();
   if (!animeInput) {
@@ -1429,10 +1443,19 @@ export async function importFromCivitaiJsonAction(
   );
 
   const relativeFolder = path.relative(paths.downloads, root).split(path.sep).join("/");
+  const allTrainedWords = versions.flatMap((v: any) =>
+    Array.isArray(v?.trainedWords)
+      ? v.trainedWords.map((w: any) => String(w?.word || w?.name || w || ""))
+      : []
+  );
   const displayName =
     typeof params.character_name === "string" && params.character_name.trim()
       ? params.character_name.trim()
-      : extractCharacterNameFn(modelName);
+      : extractCharacterNameFn(modelName, {
+          franchise: animeEntry.name,
+          tags: Array.isArray(model.tags) ? model.tags : [],
+          trainedWords: allTrainedWords,
+        });
 
   const newEntry: Record<string, any> = {
     id: entryId,
@@ -1544,7 +1567,7 @@ export function importUploadedFilesAction(
     character_name?: string | null;
   },
   paths: LibraryPathsContext,
-  extractCharacterNameFn: (raw: unknown) => string
+  extractCharacterNameFn: (raw: unknown, context?: CharacterNamingContext) => string
 ): Record<string, any> {
   const animeInput = String(params.anime || "").trim();
   if (!animeInput) {
@@ -1779,10 +1802,19 @@ export function importUploadedFilesAction(
     const finalCheckpointFiles = recursiveCheckpointFiles(finalRoot).map((fp) =>
       path.relative(finalRoot, fp).split(path.sep).join("/")
     );
+    const uploadedTrainedWords = Array.isArray(civitaiInfo?.trainedWords)
+      ? civitaiInfo.trainedWords.map((w: any) => String(w?.word || w?.name || w || ""))
+      : Array.isArray(diskMeta.trainedWords)
+        ? diskMeta.trainedWords.map((w: any) => String(w?.word || w?.name || w || ""))
+        : [];
     const displayName =
       typeof params.character_name === "string" && params.character_name.trim()
         ? params.character_name.trim()
-        : extractCharacterNameFn(rawName);
+        : extractCharacterNameFn(rawName, {
+            franchise: animeEntry.name,
+            tags: Array.isArray(diskMeta.tags) ? diskMeta.tags : [],
+            trainedWords: uploadedTrainedWords,
+          });
 
     const newEntry: Record<string, any> = {
       id: entryId,

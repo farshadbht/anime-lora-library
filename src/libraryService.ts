@@ -55,6 +55,7 @@ import {
   LibraryViewData,
   LoraDetailViewData,
   ManageViewData,
+  readLocalEdits,
   streamLoraArchiveZip,
   updateLoraMetadataAction,
   UploadedMemoryFile,
@@ -71,6 +72,10 @@ import {
   SearchLanguageCode,
   SearchPreferences,
 } from "./multilingualSearch.js";
+import {
+  CharacterNamingContext,
+  extractCharacterName as extractCharacterNameSmart,
+} from "./characterNaming.js";
 import type { Response } from "express";
 
 const { projectRoot: PROJECT_ROOT, dataRoot: DATA_ROOT } = resolveProjectAndDataRoots();
@@ -80,6 +85,7 @@ const CATALOG_PATH = path.join(DATA_ROOT, "config", "franchise_catalog.json");
 const CATALOG_SEED_PATH = ensureSeedCatalogFile(PROJECT_ROOT, DATA_ROOT);
 const PAGE_CACHE_PATH = path.join(DATA_ROOT, "config", "model_pages");
 const MULTILINGUAL_CACHE_PATH = path.join(DATA_ROOT, "config", "multilingual_search_cache.json");
+const CIVITAI_MODEL_NAME_CACHE_PATH = path.join(DATA_ROOT, "config", "civitai_model_name_cache.json");
 
 let DOWNLOADS = path.join(DATA_ROOT, "downloads");
 
@@ -717,16 +723,35 @@ export function updateStorageDirectory(directory: unknown): {
   return { success: true, download_directory: resolved };
 }
 
-export function extractCharacterName(modelName: unknown): string {
-  let name = String(modelName || "Unknown Character").trim().replace(/^#+/, "").trim();
-  const separators = [" (", " - ", " | "];
-  const positions = separators
-    .map((sep) => name.indexOf(sep))
-    .filter((pos) => pos > 0);
-  if (positions.length > 0) {
-    name = name.slice(0, Math.min(...positions));
+function knownFranchiseNameTerms(): string[] {
+  try {
+    const library = readLibrary();
+    const catalog = loadCatalog(
+      CATALOG_PATH,
+      CATALOG_SEED_PATH,
+      (library.anime || []).map((item: any) => item?.name)
+    );
+    const terms: string[] = [];
+    for (const item of catalog) {
+      if (item?.name) terms.push(item.name);
+      for (const alias of item?.aliases || []) {
+        if (alias) terms.push(alias);
+      }
+    }
+    return terms;
+  } catch {
+    return [];
   }
-  return name.replace(/^[\s#-]+|[\s#-]+$/g, "") || "Unknown Character";
+}
+
+export function extractCharacterName(
+  modelName: unknown,
+  context?: CharacterNamingContext
+): string {
+  return extractCharacterNameSmart(modelName, {
+    knownFranchises: context?.knownFranchises ?? knownFranchiseNameTerms(),
+    ...context,
+  });
 }
 
 function civitaiPreviewUrl(image: any): string | null {
@@ -1976,10 +2001,19 @@ export async function addCharacter(
 
   const relativeFolder = path.relative(DOWNLOADS, root).split(path.sep).join("/");
   const entryId = makeEntryId(`${animeEntry.name}:${relativeFolder}:${modelId}`, usedIds);
+  const allTrainedWords = versions.flatMap((v: any) =>
+    Array.isArray(v?.trainedWords)
+      ? v.trainedWords.map((w: any) => String(w?.word || w?.name || w || ""))
+      : []
+  );
   const resolvedCharName =
     typeof characterNameInput === "string" && characterNameInput.trim()
       ? characterNameInput.trim()
-      : extractCharacterName(modelName);
+      : extractCharacterName(modelName, {
+          franchise: animeEntry.name,
+          tags: Array.isArray(model.tags) ? model.tags : [],
+          trainedWords: allTrainedWords,
+        });
 
   const checkpointFiles = recursiveCheckpointFiles(root).map((filePath) =>
     path.relative(root, filePath).split(path.sep).join("/")
@@ -2204,9 +2238,16 @@ export function importExternalModels(
       `${franchiseName}:${canonicalPath(candidate.storage_path)}:${candidate.candidate_key}`,
       usedIds
     );
+    const rawMetaTitle =
+      typeof metadata.name === "string" && metadata.name.trim()
+        ? metadata.name.trim()
+        : candidate.name;
     const entry: Record<string, any> = {
       id: entryId,
-      name: extractCharacterName(candidate.name),
+      name: extractCharacterName(rawMetaTitle, {
+        franchise: franchiseName,
+        tags: Array.isArray(metadata.tags) ? metadata.tags : [],
+      }),
       folder: candidate.storage_path,
       storage_path: candidate.storage_path,
       storage_type: "external",
@@ -2708,6 +2749,226 @@ export function chooseDestinationFolder(): Record<string, any> {
   );
 }
 
+interface ComfyuiNumberingState {
+  maxNum: number;
+  usedNumbers: Set<number>;
+  usedFilenames: Set<string>;
+}
+
+function scanComfyuiNumberingState(destDir: string): ComfyuiNumberingState {
+  let maxNum = 0;
+  const usedNumbers = new Set<number>();
+  const usedFilenames = new Set<string>();
+  try {
+    for (const item of fs.readdirSync(destDir, { withFileTypes: true })) {
+      if (!item.isFile() && !item.isSymbolicLink()) continue;
+      usedFilenames.add(item.name.toLowerCase());
+      const match = item.name.match(/^(\d+)\s*-/);
+      if (match) {
+        const parsed = Number.parseInt(match[1], 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          usedNumbers.add(parsed);
+          if (parsed > maxNum) maxNum = parsed;
+        }
+      }
+    }
+  } catch {
+    // caller already validated directory exists
+  }
+  return { maxNum, usedNumbers, usedFilenames };
+}
+
+function allocateSequentialComfyuiFilename(
+  destDir: string,
+  baseStructure: string,
+  ext: string,
+  state: ComfyuiNumberingState
+): { fileName: string; destPath: string; sequenceNumber: string } {
+  let num = Math.max(1, state.maxNum + 1);
+  while (true) {
+    const seq = String(num).padStart(3, "0");
+    const candidateName = `${seq} - ${baseStructure}${ext}`;
+    const candidatePath = path.resolve(destDir, candidateName);
+    if (
+      !isSubPath(candidatePath, destDir) ||
+      state.usedNumbers.has(num) ||
+      state.usedFilenames.has(candidateName.toLowerCase()) ||
+      fs.existsSync(candidatePath)
+    ) {
+      num++;
+      continue;
+    }
+    state.usedNumbers.add(num);
+    state.usedFilenames.add(candidateName.toLowerCase());
+    if (num > state.maxNum) state.maxNum = num;
+    return {
+      fileName: candidateName,
+      destPath: candidatePath,
+      sequenceNumber: seq,
+    };
+  }
+}
+
+function resolveCheckpointComfyuiParts(
+  entry: Record<string, any>,
+  entryRoot: string,
+  srcPath: string,
+  pathsCtx: LibraryPathsContext,
+  totalSameVersionFiles: number
+): {
+  namePart: string;
+  authorPart: string;
+  versionPart: string;
+  modelPart: string;
+} {
+  const diskMeta = fs.existsSync(entryRoot) ? readModelMetadata(entryRoot) : {};
+  const modelMeta: Record<string, any> =
+    Object.keys(diskMeta).length > 0
+      ? diskMeta
+      : entry.metadata && typeof entry.metadata === "object"
+        ? entry.metadata
+        : {};
+  const localEdits = readLocalEdits(entry, pathsCtx);
+  const rawModelTitle = String(modelMeta.name || "").trim();
+
+  const effectiveCharName = String(
+    localEdits.display_name ||
+      entry.name ||
+      (rawModelTitle ? extractCharacterName(rawModelTitle) : path.basename(entryRoot))
+  ).trim();
+
+  const creator = modelMeta.creator;
+  let authorRaw = "";
+  if (creator && typeof creator === "object" && !Array.isArray(creator)) {
+    authorRaw = String(creator.username || creator.name || "").trim();
+  } else if (typeof creator === "string") {
+    authorRaw = creator.trim();
+  }
+  if (!authorRaw) authorRaw = "Unknown";
+
+  let versionRaw = "";
+  const srcDir = path.dirname(srcPath);
+  const candidateVerDirs = [srcDir, path.dirname(srcDir)];
+  for (const dirCandidate of candidateVerDirs) {
+    if (!isSubPath(dirCandidate, entryRoot)) continue;
+    for (const metaFile of ["VersionMetadata.json", "VersionInfo.json"]) {
+      const parsed = readJsonSafe<Record<string, any>>(path.join(dirCandidate, metaFile), {});
+      if (typeof parsed.name === "string" && parsed.name.trim()) {
+        versionRaw = parsed.name.trim();
+        break;
+      }
+    }
+    if (versionRaw) break;
+  }
+
+  if (!versionRaw) {
+    const archiveIndex = readJsonSafe<Record<string, any>>(
+      path.join(entryRoot, "ArchiveIndex.json"),
+      {}
+    );
+    const archiveVersions = Array.isArray(archiveIndex.versions) ? archiveIndex.versions : [];
+    for (const v of archiveVersions) {
+      if (!v || typeof v !== "object") continue;
+      if (typeof v.folder === "string" && v.folder.trim()) {
+        const verFolder = path.resolve(entryRoot, v.folder);
+        if (isSubPath(srcPath, verFolder) && typeof v.name === "string" && v.name.trim()) {
+          versionRaw = v.name.trim();
+          break;
+        }
+      }
+      if (v.id !== undefined && srcPath.includes(`[${v.id}]`) && v.name) {
+        versionRaw = String(v.name).trim();
+        break;
+      }
+    }
+  }
+
+  if (!versionRaw) {
+    const parsedSrc = path.parse(srcPath);
+    const sidecar = readJsonSafe<Record<string, any>>(
+      path.join(parsedSrc.dir, `${parsedSrc.name}.civitai.info`),
+      {}
+    );
+    if (typeof sidecar.name === "string" && sidecar.name.trim()) {
+      versionRaw = sidecar.name.trim();
+    }
+  }
+
+  if (!versionRaw && Array.isArray(modelMeta.modelVersions)) {
+    const srcBase = path.basename(srcPath).toLowerCase();
+    const matchedVer = modelMeta.modelVersions.find(
+      (mv: any) =>
+        mv &&
+        typeof mv === "object" &&
+        Array.isArray(mv.files) &&
+        mv.files.some((f: any) => path.basename(String(f?.name || "")).toLowerCase() === srcBase)
+    );
+    if (matchedVer?.name) {
+      versionRaw = String(matchedVer.name).trim();
+    } else if (modelMeta.modelVersions[0]?.name) {
+      versionRaw = String(modelMeta.modelVersions[0].name).trim();
+    }
+  }
+
+  if (!versionRaw) {
+    const parentName = path.basename(path.dirname(srcPath));
+    const grandParentName = path.basename(path.dirname(path.dirname(srcPath)));
+    const folderCandidate = parentName.toLowerCase() === "files" ? grandParentName : parentName;
+    if (
+      folderCandidate &&
+      folderCandidate !== path.basename(entryRoot) &&
+      folderCandidate.toLowerCase() !== "versions"
+    ) {
+      versionRaw = folderCandidate.replace(/\s*\[\d+\]$/, "").trim();
+    }
+  }
+  if (!versionRaw) versionRaw = "v1.0";
+
+  const srcStem = path.basename(srcPath, path.extname(srcPath));
+  let modelRaw = rawModelTitle || srcStem || effectiveCharName;
+  if (totalSameVersionFiles > 1 && rawModelTitle && srcStem) {
+    modelRaw = `${rawModelTitle} (${srcStem})`;
+  }
+
+  return {
+    namePart: safeName(effectiveCharName, 45),
+    authorPart: safeName(authorRaw, 30),
+    versionPart: safeName(versionRaw, 30),
+    modelPart: safeName(modelRaw, 55),
+  };
+}
+
+function collectSafetensorsForEntry(
+  entry: Record<string, any>,
+  versionId?: string | number | null
+): { entryRoot: string; files: string[] } {
+  const entryRoot = path.resolve(resolveEntryStoragePath(entry, DOWNLOADS));
+  const candidates = checkpointPathsForEntry(entry, DOWNLOADS);
+  const files: string[] = [];
+
+  for (const candidate of candidates) {
+    try {
+      const resolved = fs.realpathSync(candidate);
+      if (!isSubPath(resolved, entryRoot)) continue;
+      if (!fs.statSync(resolved).isFile()) continue;
+      if (!CHECKPOINT_EXTENSIONS.has(path.extname(resolved).toLowerCase())) continue;
+      if (path.extname(resolved).toLowerCase() !== ".safetensors") continue;
+      if (
+        versionId !== undefined &&
+        versionId !== null &&
+        String(versionId).trim() !== "" &&
+        !resolved.split(path.sep).some((part) => part.includes(`[${versionId}]`))
+      ) {
+        continue;
+      }
+      files.push(resolved);
+    } catch {
+      continue;
+    }
+  }
+  return { entryRoot, files };
+}
+
 export function copySafetensorsToFolder(
   entryId: string,
   destinationInput: string,
@@ -2726,30 +2987,10 @@ export function copySafetensorsToFolder(
     throw new Error(`Destination folder does not exist: ${destDir}`);
   }
 
-  const entryRoot = path.resolve(resolveEntryStoragePath(match.character, DOWNLOADS));
-  const candidates = checkpointPathsForEntry(match.character, DOWNLOADS);
-  const filesToCopy: string[] = [];
-
-  for (const candidate of candidates) {
-    try {
-      const resolved = fs.realpathSync(candidate);
-      if (!isSubPath(resolved, entryRoot)) continue;
-      if (!fs.statSync(resolved).isFile()) continue;
-      if (!CHECKPOINT_EXTENSIONS.has(path.extname(resolved).toLowerCase())) continue;
-      if (path.extname(resolved).toLowerCase() !== ".safetensors") continue;
-      if (
-        versionId !== undefined &&
-        versionId !== null &&
-        String(versionId).trim() !== "" &&
-        !resolved.split(path.sep).some((part) => part.includes(`[${versionId}]`))
-      ) {
-        continue;
-      }
-      filesToCopy.push(resolved);
-    } catch {
-      continue;
-    }
-  }
+  const { entryRoot, files: filesToCopy } = collectSafetensorsForEntry(
+    match.character,
+    versionId
+  );
 
   if (filesToCopy.length === 0) {
     throw new Error(
@@ -2757,13 +2998,24 @@ export function copySafetensorsToFolder(
     );
   }
 
+  const pathsCtx = getPathsContext();
+  const state = scanComfyuiNumberingState(destDir);
   const copied: string[] = [];
+
   for (const src of filesToCopy) {
-    const fileName = path.basename(src);
-    const dst = path.join(destDir, fileName);
-    if (!isSubPath(dst, destDir)) continue;
-    fs.copyFileSync(src, dst);
-    copied.push(fileName);
+    const ext = path.extname(src) || ".safetensors";
+    const parts = resolveCheckpointComfyuiParts(
+      match.character,
+      entryRoot,
+      src,
+      pathsCtx,
+      filesToCopy.length
+    );
+    const baseStructure = `${parts.namePart} - ${parts.authorPart} - ${parts.versionPart} - ${parts.modelPart}`;
+    const allocation = allocateSequentialComfyuiFilename(destDir, baseStructure, ext, state);
+    if (!isSubPath(allocation.destPath, destDir)) continue;
+    fs.copyFileSync(src, allocation.destPath);
+    copied.push(allocation.fileName);
   }
 
   const library = readLibrary();
@@ -2784,6 +3036,128 @@ export function copySafetensorsToFolder(
     success: true,
     message: `Copied ${copied.length} .safetensors file(s) to ComfyUI.`,
     copied,
+    destination: destDir,
+  };
+}
+
+export function copyBulkSafetensorsToFolder(
+  entryIdsInput: unknown,
+  destinationInput?: string | null
+): Record<string, any> {
+  const ids = Array.isArray(entryIdsInput)
+    ? Array.from(new Set(entryIdsInput.map((v) => String(v || "").trim()).filter(Boolean)))
+    : [];
+  if (ids.length === 0) {
+    throw new Error("Select at least one LoRA to copy to ComfyUI.");
+  }
+
+  const settings = readSettings();
+  const destRaw = String(destinationInput || settings.comfyui_lora_directory || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+  if (!destRaw) {
+    throw new Error("Choose a ComfyUI LoRA destination folder in Settings first.");
+  }
+  const destDir = path.resolve(expandUser(destRaw));
+  if (!fs.existsSync(destDir) || !fs.statSync(destDir).isDirectory()) {
+    throw new Error(`Destination folder does not exist: ${destDir}`);
+  }
+
+  const library = readLibrary();
+  ensureLibraryEntryIds(library);
+  const pathsCtx = getPathsContext();
+  const key = canonicalPath(destDir);
+  const state = scanComfyuiNumberingState(destDir);
+
+  const entryMap = new Map<string, Record<string, any>>();
+  for (const anime of library.anime || []) {
+    for (const c of anime.characters || []) {
+      if (c && typeof c === "object") {
+        if (c.id) entryMap.set(String(c.id), c);
+        if (c.folder) entryMap.set(String(c.folder), c);
+      }
+    }
+  }
+
+  const copied: string[] = [];
+  const copiedByEntry: Array<{ entry_id: string; name: string; files: string[] }> = [];
+  const skipped: Array<{ entry_id: string; name: string; reason: string }> = [];
+
+  for (const entryId of ids) {
+    const entry = entryMap.get(entryId);
+    if (!entry) {
+      skipped.push({ entry_id: entryId, name: entryId, reason: "Library entry not found." });
+      continue;
+    }
+
+    let collected: { entryRoot: string; files: string[] };
+    try {
+      collected = collectSafetensorsForEntry(entry, null);
+    } catch (err: any) {
+      skipped.push({
+        entry_id: String(entry.id || entryId),
+        name: String(entry.name || entryId),
+        reason: err?.message || "Archive folder missing.",
+      });
+      continue;
+    }
+
+    if (collected.files.length === 0) {
+      skipped.push({
+        entry_id: String(entry.id || entryId),
+        name: String(entry.name || entryId),
+        reason: "No local .safetensors files stored.",
+      });
+      continue;
+    }
+
+    const entryCopied: string[] = [];
+    for (const src of collected.files) {
+      const ext = path.extname(src) || ".safetensors";
+      const parts = resolveCheckpointComfyuiParts(
+        entry,
+        collected.entryRoot,
+        src,
+        pathsCtx,
+        collected.files.length
+      );
+      const baseStructure = `${parts.namePart} - ${parts.authorPart} - ${parts.versionPart} - ${parts.modelPart}`;
+      const allocation = allocateSequentialComfyuiFilename(destDir, baseStructure, ext, state);
+      if (!isSubPath(allocation.destPath, destDir)) continue;
+      fs.copyFileSync(src, allocation.destPath);
+      copied.push(allocation.fileName);
+      entryCopied.push(allocation.fileName);
+    }
+
+    if (entryCopied.length > 0) {
+      entry.comfyui_copies ??= {};
+      const existingList = Array.isArray(entry.comfyui_copies[key])
+        ? entry.comfyui_copies[key]
+        : [];
+      entry.comfyui_copies[key] = Array.from(new Set([...existingList, ...entryCopied]));
+      copiedByEntry.push({
+        entry_id: String(entry.id || entryId),
+        name: String(entry.name || entryId),
+        files: entryCopied,
+      });
+    }
+  }
+
+  if (copied.length > 0) {
+    writeLibrary(library);
+  } else {
+    throw new Error(
+      skipped[0]?.reason || "No local .safetensors files were found across the selected LoRAs."
+    );
+  }
+
+  return {
+    success: true,
+    message: `Copied ${copied.length} .safetensors file(s) from ${copiedByEntry.length} LoRA(s) to ComfyUI.`,
+    copied,
+    copied_entries: copiedByEntry,
+    skipped,
     destination: destDir,
   };
 }
@@ -2877,8 +3251,10 @@ export function restoreCharacter(folderName: string, animeName: string): Record<
 
   const metadata = JSON.parse(fs.readFileSync(path.join(target, "Metadata.json"), "utf-8"));
   const rawName = String(metadata.name || path.basename(target));
-  const modelName = rawName.split("/", 1)[0].trim();
-  const characterName = extractCharacterName(modelName);
+  const characterName = extractCharacterName(rawName, {
+    franchise: animeEntry.name,
+    tags: Array.isArray(metadata.tags) ? metadata.tags : [],
+  });
 
   const usedIds = new Set<string>();
   for (const cat of library.anime || []) {
@@ -2921,8 +3297,9 @@ export function deleteCharacterForever(folderName: string): Record<string, any> 
   const target = validateArchiveFolder(folderName);
   const metadata = JSON.parse(fs.readFileSync(path.join(target, "Metadata.json"), "utf-8"));
   const rawName = String(metadata.name || path.basename(target));
-  const modelName = rawName.split("/", 1)[0].trim();
-  const characterName = extractCharacterName(modelName);
+  const characterName = extractCharacterName(rawName, {
+    tags: Array.isArray(metadata.tags) ? metadata.tags : [],
+  });
 
   const library = readLibrary();
   const deletedIds: string[] = [];
@@ -3049,4 +3426,454 @@ export async function exportLoraArchiveZipToFolder(
   );
   return { success: true, ...res };
 }
+
+export interface CharacterNameCheckItem {
+  entry_id: string;
+  franchise: string;
+  current_name: string;
+  proposed_name: string | null;
+  model_name: string | null;
+  civitai_model_id: string | null;
+  civitai_url: string | null;
+  source: "local_metadata" | "civitai_cache" | "civitai_api" | "none";
+  status: "needs_update" | "already_clean" | "skipped_no_civitai" | "error";
+  needs_update: boolean;
+  reason: string;
+}
+
+interface CachedCivitaiModelNameEntry {
+  id: number;
+  name: string;
+  tags: string[];
+  trainedWords: string[];
+  fetched_at: string;
+}
+
+function parsePositiveCivitaiModelId(raw: unknown): string | null {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw > 0 ? String(Math.trunc(raw)) : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number.parseInt(trimmed, 10);
+      return Number.isFinite(n) && n > 0 ? String(n) : null;
+    }
+    const urlMatch = trimmed.match(/civitai\.(?:com|red)\/models\/(\d+)/i);
+    if (urlMatch) {
+      return urlMatch[1];
+    }
+  }
+  return null;
+}
+
+function extractCivitaiLinkFromSidecarsAndFiles(root: string): {
+  modelId: string | null;
+  civitaiUrl: string | null;
+  sidecarMeta: Record<string, any>;
+} {
+  let modelId: string | null = null;
+  let civitaiUrl: string | null = null;
+  const sidecarMeta: Record<string, any> = {};
+
+  if (!root || !fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+    return { modelId, civitaiUrl, sidecarMeta };
+  }
+
+  for (const jsonName of ["WebpageMetadata.json", "ArchiveIndex.json"]) {
+    const payload = readJsonSafe<Record<string, any>>(path.join(root, jsonName), {});
+    if (!modelId) {
+      modelId =
+        parsePositiveCivitaiModelId(payload.model_id) ||
+        parsePositiveCivitaiModelId(payload.modelId) ||
+        parsePositiveCivitaiModelId(payload.id) ||
+        parsePositiveCivitaiModelId(payload.url) ||
+        parsePositiveCivitaiModelId(payload.page_url);
+    }
+    if (!civitaiUrl) {
+      const candUrl = String(payload.page_url || payload.url || "").trim();
+      if (/civitai\.(?:com|red)\/models\/\d+/i.test(candUrl)) {
+        civitaiUrl = candUrl;
+      }
+    }
+    if (!sidecarMeta.name && typeof payload.name === "string" && payload.name.trim()) {
+      sidecarMeta.name = payload.name.trim();
+    }
+  }
+
+  // Scan top-level *.civitai.info and *.url files
+  try {
+    for (const dirent of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!dirent.isFile()) continue;
+      const lower = dirent.name.toLowerCase();
+      const fullPath = path.join(root, dirent.name);
+      if (lower.endsWith(".civitai.info")) {
+        const parsed = readJsonSafe<Record<string, any>>(fullPath, {});
+        if (!modelId) {
+          modelId =
+            parsePositiveCivitaiModelId(parsed.modelId) ||
+            parsePositiveCivitaiModelId(parsed.model_id) ||
+            parsePositiveCivitaiModelId(parsed.id);
+        }
+        if (!sidecarMeta.name) {
+          const candName = parsed.model?.name || parsed.name;
+          if (typeof candName === "string" && candName.trim()) {
+            sidecarMeta.name = candName.trim();
+          }
+        }
+        if (!Array.isArray(sidecarMeta.tags) && Array.isArray(parsed.model?.tags)) {
+          sidecarMeta.tags = parsed.model.tags;
+        }
+        if (!Array.isArray(sidecarMeta.trainedWords) && Array.isArray(parsed.trainedWords)) {
+          sidecarMeta.trainedWords = parsed.trainedWords;
+        }
+      } else if (lower.endsWith(".url") || lower.endsWith(".txt")) {
+        if (lower.endsWith(".txt") && lower !== "civitai.txt" && lower !== "url.txt") continue;
+        try {
+          const text = fs.readFileSync(fullPath, "utf-8").slice(0, 4096);
+          const urlMatch = text.match(/https?:\/\/(?:www\.)?civitai\.(?:com|red)\/models\/(\d+)[^\s"'>)]*/i);
+          if (urlMatch) {
+            if (!modelId) modelId = urlMatch[1];
+            if (!civitaiUrl) civitaiUrl = urlMatch[0];
+          }
+        } catch {
+          // ignore unreadable shortcut
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return { modelId, civitaiUrl, sidecarMeta };
+}
+
+export async function checkCharacterNames(options?: {
+  refresh_remote?: boolean;
+  entry_ids?: string[] | null;
+}): Promise<{
+  success: boolean;
+  checked_count: number;
+  needs_update_count: number;
+  already_clean_count: number;
+  skipped_count: number;
+  error_count: number;
+  items: CharacterNameCheckItem[];
+}> {
+  const refreshRemote = Boolean(options?.refresh_remote);
+  const requestedIds =
+    Array.isArray(options?.entry_ids) && options.entry_ids.length > 0
+      ? new Set(options.entry_ids.map((id) => String(id).trim()).filter(Boolean))
+      : null;
+
+  const library = readLibrary();
+  const idsUpdated = ensureLibraryEntryIds(library);
+  if (idsUpdated) {
+    writeLibrary(library);
+  }
+
+  const settings = readSettings();
+  const siteRoot = matureContentEnabled(settings) ? "https://civitai.red" : "https://civitai.com";
+  const proxyUrl = String(settings.proxy_url || process.env.CIVITAI_PROXY_URL || "").trim() || null;
+  let apiInstance: CivitaiAPI | null = null;
+  const getApi = () => {
+    if (!apiInstance) {
+      apiInstance = new CivitaiAPI(settings.api_key, matureContentEnabled(settings), proxyUrl);
+    }
+    return apiInstance;
+  };
+
+  const pathsCtx = getPathsContext();
+  const knownFranchises = knownFranchiseNameTerms();
+  const modelCache = readJsonSafe<Record<string, CachedCivitaiModelNameEntry>>(
+    CIVITAI_MODEL_NAME_CACHE_PATH,
+    {}
+  );
+  let cacheDirty = false;
+  const inFlightRequests = new Map<string, Promise<any>>();
+
+  const fetchCivitaiModelCached = async (modelId: string): Promise<any> => {
+    if (!inFlightRequests.has(modelId)) {
+      inFlightRequests.set(
+        modelId,
+        getApi()
+          .getModel(Number(modelId))
+          .then((model) => {
+            if (model && typeof model === "object" && model.name) {
+              const trainedWords = Array.isArray(model.modelVersions)
+                ? model.modelVersions.flatMap((v: any) =>
+                    Array.isArray(v?.trainedWords) ? v.trainedWords.map(String) : []
+                  )
+                : [];
+              modelCache[modelId] = {
+                id: Number(model.id || modelId),
+                name: String(model.name),
+                tags: Array.isArray(model.tags) ? model.tags.map(String) : [],
+                trainedWords,
+                fetched_at: new Date().toISOString(),
+              };
+              cacheDirty = true;
+            }
+            return model;
+          })
+      );
+    }
+    return inFlightRequests.get(modelId)!;
+  };
+
+  const items: CharacterNameCheckItem[] = [];
+
+  for (const animeEntry of library.anime || []) {
+    if (!animeEntry || typeof animeEntry !== "object") continue;
+    const franchiseName = String(animeEntry.name || "Uncategorized");
+
+    for (const entry of animeEntry.characters || []) {
+      if (!entry || typeof entry !== "object") continue;
+      const entryId = String(entry.id || entry.folder || "");
+      if (!entryId) continue;
+      if (requestedIds && !requestedIds.has(entryId)) continue;
+
+      const localEdits = readLocalEdits(entry, pathsCtx);
+      const currentName = String(
+        localEdits.display_name || entry.name || entry.folder || entryId
+      ).trim();
+
+      let root = "";
+      try {
+        root = resolveEntryStoragePath(entry, DOWNLOADS);
+      } catch {
+        root = "";
+      }
+
+      const diskMeta = root && fs.existsSync(root) ? readModelMetadata(root) : {};
+      const entryMeta =
+        entry.metadata && typeof entry.metadata === "object" && !Array.isArray(entry.metadata)
+          ? entry.metadata
+          : {};
+      const { modelId: sidecarId, civitaiUrl: sidecarUrl, sidecarMeta } =
+        extractCivitaiLinkFromSidecarsAndFiles(root);
+
+      const resolvedModelId =
+        parsePositiveCivitaiModelId(entry.civitai_model_id) ||
+        parsePositiveCivitaiModelId(entry.model_id) ||
+        parsePositiveCivitaiModelId(entry.civitai_url) ||
+        parsePositiveCivitaiModelId(diskMeta.id ?? diskMeta.modelId ?? diskMeta.model_id) ||
+        parsePositiveCivitaiModelId(entryMeta.id ?? entryMeta.modelId ?? entryMeta.model_id) ||
+        sidecarId;
+
+      if (!resolvedModelId) {
+        items.push({
+          entry_id: entryId,
+          franchise: franchiseName,
+          current_name: currentName,
+          proposed_name: null,
+          model_name: null,
+          civitai_model_id: null,
+          civitai_url: null,
+          source: "none",
+          status: "skipped_no_civitai",
+          needs_update: false,
+          reason: "No usable Civitai link or model ID found; skipped without guessing.",
+        });
+        continue;
+      }
+
+      const civitaiUrl = sidecarUrl || `${siteRoot}/models/${resolvedModelId}`;
+
+      // Reuse local/cached Civitai info when available unless refresh_remote requested
+      const localTitleCandidate = String(
+        diskMeta.name || entryMeta.name || sidecarMeta.name || ""
+      ).trim();
+      const localTagsCandidate: string[] = Array.isArray(diskMeta.tags)
+        ? diskMeta.tags.map(String)
+        : Array.isArray(entryMeta.tags)
+          ? entryMeta.tags.map(String)
+          : Array.isArray(sidecarMeta.tags)
+            ? sidecarMeta.tags.map(String)
+            : [];
+      const localTrainedWords: string[] = Array.isArray(diskMeta.modelVersions)
+        ? diskMeta.modelVersions.flatMap((v: any) =>
+            Array.isArray(v?.trainedWords) ? v.trainedWords.map(String) : []
+          )
+        : Array.isArray(sidecarMeta.trainedWords)
+          ? sidecarMeta.trainedWords.map(String)
+          : [];
+
+      const cachedApiRecord = modelCache[resolvedModelId];
+
+      let rawModelName = "";
+      let modelTags: string[] = localTagsCandidate;
+      let trainedWords: string[] = localTrainedWords;
+      let source: CharacterNameCheckItem["source"] = "local_metadata";
+
+      if (!refreshRemote && localTitleCandidate) {
+        rawModelName = localTitleCandidate;
+        source = "local_metadata";
+      } else if (!refreshRemote && cachedApiRecord?.name) {
+        rawModelName = cachedApiRecord.name;
+        modelTags = cachedApiRecord.tags || localTagsCandidate;
+        trainedWords = cachedApiRecord.trainedWords || localTrainedWords;
+        source = "civitai_cache";
+      } else {
+        try {
+          const remoteModel = await fetchCivitaiModelCached(resolvedModelId);
+          if (remoteModel && typeof remoteModel === "object" && remoteModel.name) {
+            rawModelName = String(remoteModel.name).trim();
+            modelTags = Array.isArray(remoteModel.tags)
+              ? remoteModel.tags.map(String)
+              : localTagsCandidate;
+            trainedWords = Array.isArray(remoteModel.modelVersions)
+              ? remoteModel.modelVersions.flatMap((v: any) =>
+                  Array.isArray(v?.trainedWords) ? v.trainedWords.map(String) : []
+                )
+              : localTrainedWords;
+            source = "civitai_api";
+          } else {
+            throw new Error("Civitai returned no model title.");
+          }
+        } catch (err: any) {
+          if (localTitleCandidate) {
+            rawModelName = localTitleCandidate;
+            source = "local_metadata";
+          } else if (cachedApiRecord?.name) {
+            rawModelName = cachedApiRecord.name;
+            modelTags = cachedApiRecord.tags || localTagsCandidate;
+            trainedWords = cachedApiRecord.trainedWords || localTrainedWords;
+            source = "civitai_cache";
+          } else {
+            items.push({
+              entry_id: entryId,
+              franchise: franchiseName,
+              current_name: currentName,
+              proposed_name: null,
+              model_name: null,
+              civitai_model_id: resolvedModelId,
+              civitai_url: civitaiUrl,
+              source: "none",
+              status: "error",
+              needs_update: false,
+              reason: err?.message || "Could not retrieve model info from Civitai.",
+            });
+            continue;
+          }
+        }
+      }
+
+      const proposedName = extractCharacterNameSmart(rawModelName, {
+        knownFranchises,
+        franchise: franchiseName,
+        tags: modelTags,
+        trainedWords,
+      });
+
+      if (!proposedName || proposedName === "Unknown Character") {
+        items.push({
+          entry_id: entryId,
+          franchise: franchiseName,
+          current_name: currentName,
+          proposed_name: null,
+          model_name: rawModelName,
+          civitai_model_id: resolvedModelId,
+          civitai_url: civitaiUrl,
+          source,
+          status: "skipped_no_civitai",
+          needs_update: false,
+          reason: "Could not extract a clearer character name from Civitai metadata.",
+        });
+        continue;
+      }
+
+      const needsUpdate = currentName !== proposedName;
+      items.push({
+        entry_id: entryId,
+        franchise: franchiseName,
+        current_name: currentName,
+        proposed_name: proposedName,
+        model_name: rawModelName,
+        civitai_model_id: resolvedModelId,
+        civitai_url: civitaiUrl,
+        source,
+        status: needsUpdate ? "needs_update" : "already_clean",
+        needs_update: needsUpdate,
+        reason: needsUpdate
+          ? `Extracted "${proposedName}" from Civitai model title "${rawModelName}".`
+          : "Current character name matches the normalized Civitai name.",
+      });
+    }
+  }
+
+  if (cacheDirty) {
+    writeJsonAtomic(CIVITAI_MODEL_NAME_CACHE_PATH, modelCache, 2);
+  }
+
+  return {
+    success: true,
+    checked_count: items.length,
+    needs_update_count: items.filter((i) => i.status === "needs_update").length,
+    already_clean_count: items.filter((i) => i.status === "already_clean").length,
+    skipped_count: items.filter((i) => i.status === "skipped_no_civitai").length,
+    error_count: items.filter((i) => i.status === "error").length,
+    items,
+  };
+}
+
+export function applyCharacterNameUpdates(updatesInput: unknown): {
+  success: boolean;
+  updated_count: number;
+  updated: Array<{ entry_id: string; previous_name: string; name: string }>;
+  errors: Array<{ entry_id: string; error: string }>;
+} {
+  if (!Array.isArray(updatesInput) || updatesInput.length === 0) {
+    throw new Error("Select at least one character name update to apply.");
+  }
+
+  const pathsCtx = getPathsContext();
+  const updated: Array<{ entry_id: string; previous_name: string; name: string }> = [];
+  const errors: Array<{ entry_id: string; error: string }> = [];
+
+  for (const item of updatesInput) {
+    if (!item || typeof item !== "object") continue;
+    const entryId = String((item as any).entry_id || "").trim();
+    const proposed = String((item as any).name || "").trim();
+    if (!entryId || !proposed) {
+      if (entryId) {
+        errors.push({ entry_id: entryId, error: "Character name cannot be empty." });
+      }
+      continue;
+    }
+
+    const match = findLibraryEntry(entryId);
+    if (!match) {
+      errors.push({ entry_id: entryId, error: "Library entry not found." });
+      continue;
+    }
+
+    const prevEdits = readLocalEdits(match.character, pathsCtx);
+    const prevName = String(
+      prevEdits.display_name || match.character.name || match.character.folder || entryId
+    ).trim();
+
+    try {
+      // Update ONLY display name (LocalEdits + entry.name); category, files, download status untouched
+      updateLoraMetadataAction(entryId, { name: proposed }, pathsCtx);
+      updated.push({ entry_id: entryId, previous_name: prevName, name: proposed });
+    } catch (err: any) {
+      errors.push({ entry_id: entryId, error: err?.message || String(err) });
+    }
+  }
+
+  if (updated.length > 0) {
+    generateLibrary();
+  } else if (errors.length > 0) {
+    throw new Error(errors[0].error);
+  }
+
+  return {
+    success: true,
+    updated_count: updated.length,
+    updated,
+    errors,
+  };
+}
+
 

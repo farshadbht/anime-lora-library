@@ -9,8 +9,11 @@ import { EMBEDDED_APP_ASSETS } from "./src/embeddedAssets.js";
 import { generateLibrary } from "./src/generateLibrary.js";
 import {
   addCharacter,
+  applyCharacterNameUpdates,
+  checkCharacterNames,
   chooseDestinationFolder,
   clearCivitaiApiKey,
+  copyBulkSafetensorsToFolder,
   copySafetensorsToFolder,
   createFranchise,
   deleteCharacterForever,
@@ -862,6 +865,45 @@ app.post("/copy-checkpoint", (req, res) => {
         req.body?.version_id
       )
     );
+  } catch (error) {
+    sendJsonError(res, error);
+  }
+});
+
+app.post("/copy-checkpoints-bulk", (req, res) => {
+  try {
+    res.setHeader("Cache-Control", NO_STORE);
+    res.json(
+      copyBulkSafetensorsToFolder(
+        req.body?.entry_ids,
+        typeof req.body?.destination === "string" ? req.body.destination : null
+      )
+    );
+  } catch (error) {
+    sendJsonError(res, error);
+  }
+});
+
+app.post("/character-names/check", async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", NO_STORE);
+    res.json(
+      await checkCharacterNames({
+        refresh_remote: req.body?.refresh_remote === true,
+        entry_ids: Array.isArray(req.body?.entry_ids)
+          ? req.body.entry_ids.map(String)
+          : null,
+      })
+    );
+  } catch (error) {
+    sendJsonError(res, error);
+  }
+});
+
+app.post("/character-names/apply", (req, res) => {
+  try {
+    res.setHeader("Cache-Control", NO_STORE);
+    res.json(applyCharacterNameUpdates(req.body?.updates));
   } catch (error) {
     sendJsonError(res, error);
   }

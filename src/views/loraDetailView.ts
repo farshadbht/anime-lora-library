@@ -653,7 +653,8 @@ $('copy-comfy-btn').addEventListener('click', async () => {
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Could not copy to ComfyUI.');
-    setDetailStatus(data.message + '\\nDestination: ' + data.destination, 'success');
+    const copiedList = Array.isArray(data.copied) ? data.copied.join(', ') : '';
+    setDetailStatus(data.message + (copiedList ? '\\nFiles: ' + copiedList : '') + '\\nDestination: ' + data.destination, 'success');
   } catch (err) {
     setDetailStatus(err.message, 'error');
   } finally {
