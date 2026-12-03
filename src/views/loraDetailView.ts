@@ -409,7 +409,7 @@ export function renderLoraDetailView(data: LoraDetailViewData): string {
 
 <section class="detail-header">
   <div class="detail-actions">
-    <a class="btn" href="/downloads/index.html">&larr; Back to Library</a>
+    <a class="btn" id="back-to-library-btn" href="/downloads/index.html">&larr; Back to Library</a>
     <button type="button" class="btn btn-primary" id="toggle-edit-btn">Edit Details</button>
     <button type="button" class="btn" id="repair-lora-btn" ${
       data.storageType === "external" || !data.civitaiModelId
@@ -536,6 +536,28 @@ ${versionSections}
 const ENTRY_ID = ${safeJsonForHtml(data.entryId)};
 let CURRENT_DISPLAY_NAME = ${safeJsonForHtml(data.displayName)};
 const $ = id => document.getElementById(id);
+
+try {
+  sessionStorage.setItem('animeLoraReturnArmed', String(ENTRY_ID || ''));
+} catch {}
+
+$('back-to-library-btn')?.addEventListener('click', () => {
+  try {
+    sessionStorage.setItem('animeLoraReturnArmed', String(ENTRY_ID || ''));
+  } catch {}
+});
+
+document.querySelectorAll('.topbar-nav a, .topbar-brand').forEach(link => {
+  link.addEventListener('click', () => {
+    const href = String(link.getAttribute('href') || '');
+    if (href !== '/downloads/index.html' && href !== '/') {
+      try {
+        sessionStorage.removeItem('animeLoraReturnArmed');
+        sessionStorage.removeItem('animeLoraMainLibraryState');
+      } catch {}
+    }
+  });
+});
 
 function setDetailStatus(msg, tone = '') {
   const el = $('detail-status');

@@ -221,6 +221,190 @@ function collectImagesInDir(dir: string, limit = 160): string[] {
   return results;
 }
 
+function parseValidCivitaiDate(value: unknown): { ms: number; text: string } | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const raw = String(value).trim();
+  if (!raw || raw.toLowerCase() === "unknown") return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return null;
+  const minMs = Date.UTC(2015, 0, 1);
+  const maxMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  if (ms < minMs || ms > maxMs) return null;
+  const text = /^\d{4}-\d{2}-\d{2}/.test(raw)
+    ? raw.slice(0, 10)
+    : new Date(ms).toISOString().slice(0, 10);
+  return { ms, text };
+}
+
+function readCivitaiInfoSidecarDates(
+  directory: string,
+  extraDirs: string[] = []
+): { publishedCandidates: Array<{ ms: number; text: string }>; createdCandidates: Array<{ ms: number; text: string }> } {
+  const publishedCandidates: Array<{ ms: number; text: string }> = [];
+  const createdCandidates: Array<{ ms: number; text: string }> = [];
+  const dirs = Array.from(new Set([directory, ...extraDirs].filter((d) => d && fs.existsSync(d))));
+
+  for (const dir of dirs) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const item of entries) {
+      if (!item.isFile() || !item.name.toLowerCase().endsWith(".civitai.info")) continue;
+      const parsed = readJsonSafe<Record<string, any>>(path.join(dir, item.name), {});
+      for (const cand of [parsed.model?.publishedAt, parsed.publishedAt]) {
+        const d = parseValidCivitaiDate(cand);
+        if (d) publishedCandidates.push(d);
+      }
+      for (const cand of [parsed.model?.createdAt, parsed.createdAt]) {
+        const d = parseValidCivitaiDate(cand);
+        if (d) createdCandidates.push(d);
+      }
+    }
+  }
+  return { publishedCandidates, createdCandidates };
+}
+
+function resolveEntryPublicationDate(
+  entry: Record<string, any>,
+  modelMeta: Record<string, any>,
+  versionMetas: Record<string, any>[],
+  root: string,
+  checkpointDirs: string[] = []
+): { publishedAtMs: number | null; publishedDateText: string } {
+  const creator = modelMeta.creator;
+  const creatorName =
+    creator && typeof creator === "object" && !Array.isArray(creator)
+      ? String(creator.username || "")
+      : "";
+  const isSyntheticLocalUpload =
+    !entry.civitai_model_id &&
+    !modelMeta.id &&
+    creatorName === "Local Upload" &&
+    String(modelMeta.description || "").includes("Imported from uploaded local files");
+
+  if (!isSyntheticLocalUpload) {
+    const directPublished = parseValidCivitaiDate(modelMeta.publishedAt);
+    if (directPublished) {
+      return { publishedAtMs: directPublished.ms, publishedDateText: directPublished.text };
+    }
+    const directCreated = parseValidCivitaiDate(modelMeta.createdAt);
+    if (directCreated) {
+      return { publishedAtMs: directCreated.ms, publishedDateText: directCreated.text };
+    }
+
+    const versionPublished: Array<{ ms: number; text: string }> = [];
+    const versionCreated: Array<{ ms: number; text: string }> = [];
+    const allVersions = [
+      ...versionMetas,
+      ...(Array.isArray(modelMeta.modelVersions) ? modelMeta.modelVersions : []),
+    ];
+    for (const vm of allVersions) {
+      if (!vm || typeof vm !== "object") continue;
+      const vp = parseValidCivitaiDate(vm.publishedAt);
+      if (vp) versionPublished.push(vp);
+      const vc = parseValidCivitaiDate(vm.createdAt);
+      if (vc) versionCreated.push(vc);
+    }
+
+    if (versionPublished.length > 0) {
+      versionPublished.sort((a, b) => a.ms - b.ms);
+      return {
+        publishedAtMs: versionPublished[0].ms,
+        publishedDateText: versionPublished[0].text,
+      };
+    }
+    if (versionCreated.length > 0) {
+      versionCreated.sort((a, b) => a.ms - b.ms);
+      return {
+        publishedAtMs: versionCreated[0].ms,
+        publishedDateText: versionCreated[0].text,
+      };
+    }
+
+    const sidecarDates = root
+      ? readCivitaiInfoSidecarDates(root, checkpointDirs)
+      : { publishedCandidates: [], createdCandidates: [] };
+    if (sidecarDates.publishedCandidates.length > 0) {
+      sidecarDates.publishedCandidates.sort((a, b) => a.ms - b.ms);
+      return {
+        publishedAtMs: sidecarDates.publishedCandidates[0].ms,
+        publishedDateText: sidecarDates.publishedCandidates[0].text,
+      };
+    }
+    if (sidecarDates.createdCandidates.length > 0) {
+      sidecarDates.createdCandidates.sort((a, b) => a.ms - b.ms);
+      return {
+        publishedAtMs: sidecarDates.createdCandidates[0].ms,
+        publishedDateText: sidecarDates.createdCandidates[0].text,
+      };
+    }
+
+    const entryLevelDate =
+      parseValidCivitaiDate(entry.published_at) || parseValidCivitaiDate(entry.publishedAt);
+    if (entryLevelDate) {
+      return { publishedAtMs: entryLevelDate.ms, publishedDateText: entryLevelDate.text };
+    }
+  }
+
+  return { publishedAtMs: null, publishedDateText: "Unknown" };
+}
+
+function collectEntryLocalCheckpoints(
+  entry: Record<string, any>,
+  root: string
+): string[] {
+  const candidates: string[] = [];
+  const hasExplicitStored =
+    Array.isArray(entry.checkpoint_files) && entry.checkpoint_files.length > 0;
+
+  if (hasExplicitStored) {
+    for (const raw of entry.checkpoint_files) {
+      if (typeof raw !== "string" || !raw.trim()) continue;
+      const candidate = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
+      candidates.push(candidate);
+    }
+  } else if (root && fs.existsSync(root)) {
+    if (entry.storage_type !== "external") {
+      candidates.push(...recursiveCheckpointFiles(root));
+    } else if (
+      fs.existsSync(path.join(root, "Metadata.json")) ||
+      fs.existsSync(path.join(root, "ArchiveIndex.json"))
+    ) {
+      candidates.push(...recursiveCheckpointFiles(root));
+    }
+  }
+
+  let canonicalRoot = "";
+  if (root) {
+    try {
+      canonicalRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root);
+    } catch {
+      canonicalRoot = path.resolve(root);
+    }
+  }
+
+  const seen = new Set<string>();
+  const validFiles: string[] = [];
+  for (const cand of candidates) {
+    try {
+      const resolved = fs.realpathSync(cand);
+      if (canonicalRoot && !isSubPath(resolved, canonicalRoot)) continue;
+      if (!fs.statSync(resolved).isFile()) continue;
+      if (!CHECKPOINT_EXTENSIONS.has(path.extname(resolved).toLowerCase())) continue;
+      const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      validFiles.push(resolved);
+    } catch {
+      continue;
+    }
+  }
+  return validFiles;
+}
+
 function entryMetadataSummary(
   entry: Record<string, any>,
   paths: LibraryPathsContext
@@ -236,6 +420,11 @@ function entryMetadataSummary(
   hasSafetensors: boolean;
   checkpointCount: number;
   versionCount: number;
+  publishedAtMs: number | null;
+  publishedDateText: string;
+  largestSafetensorsBytes: number | null;
+  largestSafetensorsMb: number | null;
+  largestSafetensorsText: string;
 } {
   let root = "";
   try {
@@ -273,6 +462,7 @@ function entryMetadataSummary(
     ? readJsonSafe<Record<string, any>>(path.join(root, "ArchiveIndex.json"), {})
     : {};
   const archiveVersions = Array.isArray(archiveIndex.versions) ? archiveIndex.versions : [];
+  const versionMetas: Record<string, any>[] = [];
 
   let previewUrl: string | null = null;
   let previewFallbackUrl: string | null = null;
@@ -293,6 +483,7 @@ function entryMetadataSummary(
         path.join(verFolder, "VersionMetadata.json"),
         {}
       );
+      if (Object.keys(verMeta).length > 0) versionMetas.push(verMeta);
       if (verMeta.baseModel) baseModelsSet.add(String(verMeta.baseModel).trim());
       if (Array.isArray(verMeta.trainedWords)) {
         for (const w of verMeta.trainedWords) {
@@ -331,11 +522,43 @@ function entryMetadataSummary(
     : [];
   const effectiveTags = localEdits.custom_tags !== undefined ? localEdits.custom_tags : rawTags;
 
-  let checkpoints: string[] = [];
-  if (root && fs.existsSync(root)) {
-    checkpoints = recursiveCheckpointFiles(root);
+  const checkpoints = collectEntryLocalCheckpoints(entry, root);
+  const safetensorFiles = checkpoints.filter(
+    (p) => path.extname(p).toLowerCase() === ".safetensors"
+  );
+  const hasSafetensors = safetensorFiles.length > 0;
+
+  let maxSafetensorsBytes = 0;
+  const checkpointDirs: string[] = [];
+  for (const sf of safetensorFiles) {
+    checkpointDirs.push(path.dirname(sf));
+    try {
+      const sz = fs.statSync(sf).size;
+      if (sz > maxSafetensorsBytes) {
+        maxSafetensorsBytes = sz;
+      }
+    } catch {
+      continue;
+    }
   }
-  const hasSafetensors = checkpoints.some((p) => path.extname(p).toLowerCase() === ".safetensors");
+
+  const largestSafetensorsBytes = maxSafetensorsBytes > 0 ? maxSafetensorsBytes : null;
+  const largestSafetensorsMb =
+    largestSafetensorsBytes !== null
+      ? Number((largestSafetensorsBytes / (1024 * 1024)).toFixed(2))
+      : null;
+  const largestSafetensorsText =
+    largestSafetensorsBytes !== null
+      ? `${(largestSafetensorsBytes / (1024 * 1024)).toFixed(2)} MB`
+      : "Unknown";
+
+  const { publishedAtMs, publishedDateText } = resolveEntryPublicationDate(
+    entry,
+    modelMeta,
+    versionMetas,
+    root,
+    checkpointDirs
+  );
 
   return {
     modelMeta,
@@ -351,6 +574,11 @@ function entryMetadataSummary(
     versionCount:
       archiveVersions.length ||
       (Array.isArray(modelMeta.modelVersions) ? modelMeta.modelVersions.length : 1),
+    publishedAtMs,
+    publishedDateText,
+    largestSafetensorsBytes,
+    largestSafetensorsMb,
+    largestSafetensorsText,
   };
 }
 
@@ -363,6 +591,11 @@ export interface LibraryViewEntry {
   checkpoints: string[];
   checkpointCount: number;
   hasSafetensors: boolean;
+  publishedAtMs: number | null;
+  publishedDateText: string;
+  largestSafetensorsBytes: number | null;
+  largestSafetensorsMb: number | null;
+  largestSafetensorsText: string;
   triggerWords: string[];
   tags: string[];
   previewUrl: string | null;
@@ -451,6 +684,11 @@ export function buildLibraryViewData(
             checkpoints: summary.baseModels,
             checkpointCount: summary.checkpointCount,
             hasSafetensors: summary.hasSafetensors,
+            publishedAtMs: summary.publishedAtMs,
+            publishedDateText: summary.publishedDateText,
+            largestSafetensorsBytes: summary.largestSafetensorsBytes,
+            largestSafetensorsMb: summary.largestSafetensorsMb,
+            largestSafetensorsText: summary.largestSafetensorsText,
             triggerWords: summary.triggerWords,
             tags: summary.tags,
             previewUrl: summary.previewUrl,
@@ -900,12 +1138,12 @@ export function buildLoraDetailViewData(
     creatorUrl,
     creatorAvatar,
     modelType: String(modelMeta.type || "LORA"),
-    publishedAt: String(
-      modelMeta.publishedAt ||
-        modelMeta.createdAt ||
-        versions[0]?.publishedAt ||
-        "Unknown"
-    ).slice(0, 10),
+    publishedAt: resolveEntryPublicationDate(
+      entry,
+      modelMeta,
+      versionSources.map((src) => src.versionMeta || {}),
+      root
+    ).publishedDateText,
     stats: {
       downloads: statsObj.downloadCount ?? "—",
       favorites: statsObj.favoriteCount ?? statsObj.collectedCount ?? "—",
@@ -1723,7 +1961,7 @@ export function importUploadedFilesAction(
               baseModels: [baseModel],
               tags: [],
               description: civitaiInfo?.description || "<p>Imported from uploaded local files.</p>",
-              publishedAt: new Date().toISOString(),
+              publishedAt: civitaiInfo?.model?.publishedAt ?? civitaiInfo?.publishedAt ?? undefined,
             };
 
       const synthVersion: Record<string, any> = {

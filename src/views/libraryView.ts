@@ -464,11 +464,29 @@ const LIBRARY_STYLES = `
 .franchise-meta { font-size: 12px; color: var(--text-secondary); }
 .franchise-tools { display: flex; gap: 6px; align-items: center; }
 
+:root {
+  --lib-col-0: 34%;
+  --lib-col-1: 19%;
+  --lib-col-2: 17%;
+  --lib-col-3: 15%;
+  --lib-col-4: 15%;
+  --lib-table-width: 100%;
+}
 .table-wrap { overflow-x: auto; border-top: 1px solid var(--border-hairline); }
 table.lora-table {
-  width: 100%;
+  width: var(--lib-table-width, 100%);
+  min-width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
+}
+table.lora-table col.col-0 { width: var(--lib-col-0); }
+table.lora-table col.col-1 { width: var(--lib-col-1); }
+table.lora-table col.col-2 { width: var(--lib-col-2); }
+table.lora-table col.col-3 { width: var(--lib-col-3); }
+table.lora-table col.col-4 { width: var(--lib-col-4); }
+@media (max-width: 720px) {
+  table.lora-table { min-width: 660px; }
 }
 table.lora-table th, table.lora-table td {
   text-align: left;
@@ -477,6 +495,7 @@ table.lora-table th, table.lora-table td {
   vertical-align: middle;
 }
 table.lora-table th {
+  position: relative;
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -485,11 +504,66 @@ table.lora-table th {
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 22px;
 }
 table.lora-table th:hover { color: var(--text-primary); }
-table.lora-table tbody tr:hover { background: var(--bg-hover); }
+table.lora-table th.sort-active { color: #e8dafc; }
+.th-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sort-indicator {
+  font-size: 10px;
+  color: #c7a9ef;
+  flex: 0 0 auto;
+}
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 3;
+  touch-action: none;
+}
+.col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  right: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.15s;
+}
+table.lora-table th:hover .col-resizer::after,
+.col-resizer.resizing::after {
+  background: rgba(155, 112, 208, 0.78);
+}
+table.lora-table tbody tr:hover td { background: var(--bg-hover); }
+table.lora-table tbody tr.last-visited-row td {
+  background: rgba(155, 112, 208, 0.18);
+}
+table.lora-table tbody tr.last-visited-row td:first-child {
+  box-shadow: inset 3px 0 0 #b892ec;
+}
+table.lora-table tbody tr.last-visited-row:hover td {
+  background: rgba(155, 112, 208, 0.25);
+}
+table.lora-table tbody tr.last-visited-row .char-link {
+  color: #f4ebff;
+}
 table.lora-table tr:last-child td { border-bottom: 0; }
-.char-cell { display: flex; align-items: center; gap: 10px; min-width: 180px; }
+.char-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.char-cell-text { min-width: 0; flex: 1 1 auto; }
 .char-mini-thumb {
   width: 34px;
   height: 34px;
@@ -499,19 +573,20 @@ table.lora-table tr:last-child td { border-bottom: 0; }
   border: 1px solid var(--border-hairline);
   flex: 0 0 34px;
 }
-.char-link { font-weight: 600; color: #e5d4fc; }
+.char-link {
+  font-weight: 600;
+  color: #e5d4fc;
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .char-link:hover { color: #fff; }
-.trigger-preview {
-  max-width: 260px;
+.cell-truncate {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-secondary);
 }
-.weight-yes { color: #8ed9ce; font-weight: 500; }
-.weight-no { color: var(--text-muted); }
+.cell-unknown { color: var(--text-muted); }
 
 .empty-state {
   text-align: center;
@@ -566,23 +641,15 @@ export function renderLibraryView(data: LibraryViewData): string {
           const thumbHtml = e.previewUrl
             ? `<img class="char-mini-thumb" src="${escapeHtml(e.previewUrl)}" referrerpolicy="no-referrer" loading="lazy" alt="" onerror="this.style.visibility='hidden'">`
             : `<div class="char-mini-thumb" aria-hidden="true"></div>`;
-          const triggersText = e.triggerWords.slice(0, 4).join(", ") || "—";
           const baseText = e.checkpoints.join(", ") || "Unknown";
-          const sourceText =
-            e.storageType === "external"
-              ? "External"
-              : e.civitaiModelId
-                ? `Civitai #${e.civitaiModelId}`
-                : "Uploaded";
-          const weightLabel = e.hasSafetensors
-            ? `<span class="weight-yes tabular-nums">${e.checkpointCount} file(s)</span>`
-            : `<span class="weight-no">Metadata only</span>`;
 
           const searchIndex = [
             e.name,
             e.franchise,
             e.artist,
             baseText,
+            e.publishedDateText,
+            e.largestSafetensorsText,
             e.triggerWords.join(" "),
             e.tags.join(" "),
             e.civitaiModelId || "",
@@ -595,38 +662,31 @@ export function renderLibraryView(data: LibraryViewData): string {
             data-name="${escapeHtml(e.name.toLowerCase())}"
             data-artist="${escapeHtml(e.artist.toLowerCase())}"
             data-base="${escapeHtml(baseText.toLowerCase())}"
+            data-published-ms="${e.publishedAtMs !== null ? String(e.publishedAtMs) : ""}"
+            data-size-bytes="${e.largestSafetensorsBytes !== null ? String(e.largestSafetensorsBytes) : ""}"
             data-has-weights="${e.hasSafetensors ? "1" : "0"}"
             data-entry-id="${escapeHtml(e.id)}"
             data-preview="${escapeHtml(e.previewUrl || "")}">
             <td>
               <div class="char-cell">
                 ${thumbHtml}
-                <div>
+                <div class="char-cell-text">
                   <a class="char-link" href="${escapeHtml(e.detailUrl)}">${escapeHtml(e.name)}</a>
                   <div class="small-meta tabular-nums">${e.versionCount} ver.</div>
                 </div>
               </div>
             </td>
-            <td>${escapeHtml(e.artist)}</td>
-            <td>${escapeHtml(baseText)}</td>
-            <td><div class="trigger-preview" title="${escapeHtml(e.triggerWords.join(", "))}">${escapeHtml(triggersText)}</div></td>
-            <td>${weightLabel}</td>
-            <td class="tabular-nums">${escapeHtml(sourceText)}</td>
-            <td>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <a class="btn btn-sm" href="${escapeHtml(e.detailUrl)}">Open</a>
-                <button type="button" class="btn btn-sm" onclick='window.appExportZip(${safeJsonForHtml(
-                  e.id
-                )}, ${safeJsonForHtml(e.name)})'>Export ZIP</button>
-              </div>
-            </td>
+            <td><div class="cell-truncate" title="${escapeHtml(e.artist)}">${escapeHtml(e.artist)}</div></td>
+            <td><div class="cell-truncate${baseText === "Unknown" ? " cell-unknown" : ""}" title="${escapeHtml(baseText)}">${escapeHtml(baseText)}</div></td>
+            <td class="tabular-nums${e.publishedDateText === "Unknown" ? " cell-unknown" : ""}">${escapeHtml(e.publishedDateText)}</td>
+            <td class="tabular-nums${e.largestSafetensorsText === "Unknown" ? " cell-unknown" : ""}">${escapeHtml(e.largestSafetensorsText)}</td>
           </tr>`;
         })
         .join("");
 
       const entryIdsJson = escapeHtml(JSON.stringify(f.entries.map((e) => e.id)));
 
-      return `<details class="franchise-block" open data-franchise="${escapeHtml(f.name.toLowerCase())}" data-franchise-type="${escapeHtml(f.type)}">
+      return `<details class="franchise-block" data-franchise="${escapeHtml(f.name.toLowerCase())}" data-franchise-type="${escapeHtml(f.type)}">
         <summary>
           <div class="franchise-title-group">
             <h2>${escapeHtml(f.name)}</h2>
@@ -639,15 +699,20 @@ export function renderLibraryView(data: LibraryViewData): string {
         </summary>
         <div class="table-wrap">
           <table class="lora-table">
+            <colgroup>
+              <col class="col-0">
+              <col class="col-1">
+              <col class="col-2">
+              <col class="col-3">
+              <col class="col-4">
+            </colgroup>
             <thead>
               <tr>
-                <th data-sort="name">Character</th>
-                <th data-sort="artist">Creator</th>
-                <th data-sort="base">Base Model</th>
-                <th>Trigger Words</th>
-                <th data-sort="weights">Weights</th>
-                <th>Source</th>
-                <th>Actions</th>
+                <th data-sort="name" data-col="0" aria-sort="none"><span class="th-label">Character <span class="sort-indicator"></span></span><span class="col-resizer" data-resize="0" title="Drag to resize column; double-click to reset"></span></th>
+                <th data-sort="artist" data-col="1" aria-sort="none"><span class="th-label">Creator <span class="sort-indicator"></span></span><span class="col-resizer" data-resize="1" title="Drag to resize column; double-click to reset"></span></th>
+                <th data-sort="base" data-col="2" aria-sort="none"><span class="th-label">Base Model <span class="sort-indicator"></span></span><span class="col-resizer" data-resize="2" title="Drag to resize column; double-click to reset"></span></th>
+                <th data-sort="published" data-col="3" aria-sort="none"><span class="th-label">Publication Date <span class="sort-indicator"></span></span><span class="col-resizer" data-resize="3" title="Drag to resize column; double-click to reset"></span></th>
+                <th data-sort="size" data-col="4" aria-sort="none"><span class="th-label">Largest Safetensors (MB) <span class="sort-indicator"></span></span><span class="col-resizer" data-resize="4" title="Drag to resize column; double-click to reset"></span></th>
               </tr>
             </thead>
             <tbody>${rows}</tbody>
@@ -904,10 +969,15 @@ export function renderLibraryView(data: LibraryViewData): string {
       <option value="1">With .safetensors</option>
       <option value="0">Metadata Only</option>
     </select>
-    <button type="button" class="btn btn-sm" id="toggle-all-btn">Collapse All</button>
+    <button type="button" class="btn btn-sm" id="toggle-all-btn">Expand All</button>
   </div>
   <div id="catalog-container">
     ${franchises.length > 0 ? franchisesHtml : emptyStateHtml}
+    ${
+      franchises.length > 0
+        ? `<div id="catalog-empty-filter" class="card-subtle muted" hidden style="text-align:center;padding:24px;">No LoRAs in your library match the current filter.</div>`
+        : ""
+    }
   </div>
 </section>
 
@@ -1898,14 +1968,56 @@ $('search-mature').addEventListener('change', async () => {
   }
 });
 
-// Catalog Filtering & Sorting & Hover Preview
-function applyCatalogFilters() {
-  const q = $('catalog-filter').value.trim().toLowerCase();
-  const typeFilter = $('catalog-type-filter').value;
-  const weightsFilter = $('catalog-weights-filter').value;
+// Catalog Filtering, Sorting, Column Resizing, Navigation Preservation & Hover Preview
+const LIB_RETURN_STATE_KEY = 'animeLoraMainLibraryState';
+const LIB_RETURN_ARMED_KEY = 'animeLoraReturnArmed';
+const LIB_COL_WIDTHS_KEY = 'animeLoraMainColWidthsV1';
+const DEFAULT_COL_PCTS = ['34%', '19%', '17%', '15%', '15%'];
+const MIN_COL_PX = [160, 100, 100, 110, 120];
+const MAX_COL_PX = [720, 420, 420, 260, 280];
+
+let activeColWidthsPx = null;
+let activeSortState = { column: '', direction: 'asc' };
+const manualOpenFranchises = new Set();
+let isProgrammaticToggle = false;
+let isRestoringState = false;
+let justResized = false;
+
+function clearVisitedHighlight() {
+  document.querySelectorAll('tr.lora-row.last-visited-row').forEach(el => {
+    el.classList.remove('last-visited-row');
+  });
+}
+
+function hasActiveCatalogFilter() {
+  const q = ($('catalog-filter')?.value || '').trim();
+  const typeFilter = $('catalog-type-filter')?.value || '';
+  const weightsFilter = $('catalog-weights-filter')?.value || '';
+  return Boolean(q || typeFilter || weightsFilter);
+}
+
+function syncToggleAllButton() {
+  const btn = $('toggle-all-btn');
+  if (!btn) return;
+  const visibleSections = [...document.querySelectorAll('.franchise-block')].filter(el => !el.hidden);
+  const allOpen = visibleSections.length > 0 && visibleSections.every(el => el.open);
+  btn.textContent = allOpen ? 'Collapse All' : 'Expand All';
+}
+
+function applyCatalogFilters(options = {}) {
+  const preserveOpen = Boolean(options && options.preserveOpen);
+  const skipClearHighlight = Boolean(options && options.skipClearHighlight);
+  if (!skipClearHighlight) clearVisitedHighlight();
+
+  const q = ($('catalog-filter')?.value || '').trim().toLowerCase();
+  const typeFilter = $('catalog-type-filter')?.value || '';
+  const weightsFilter = $('catalog-weights-filter')?.value || '';
+  const activeFilter = Boolean(q || typeFilter || weightsFilter);
+  let visibleSectionCount = 0;
 
   document.querySelectorAll('.franchise-block').forEach(section => {
     const fType = section.dataset.franchiseType || '';
+    const fKey = section.dataset.franchise || '';
     const typeOk = !typeFilter || fType === typeFilter;
     let visibleRows = 0;
 
@@ -1918,35 +2030,358 @@ function applyCatalogFilters() {
     });
 
     section.hidden = visibleRows === 0;
+    if (visibleRows > 0) visibleSectionCount++;
+
+    if (!preserveOpen) {
+      isProgrammaticToggle = true;
+      if (activeFilter) {
+        section.open = visibleRows > 0;
+      } else {
+        section.open = manualOpenFranchises.has(fKey);
+      }
+      isProgrammaticToggle = false;
+    }
+  });
+
+  const emptyFilterEl = $('catalog-empty-filter');
+  if (emptyFilterEl) {
+    emptyFilterEl.hidden = visibleSectionCount > 0;
+  }
+  syncToggleAllButton();
+}
+
+$('catalog-filter')?.addEventListener('input', () => applyCatalogFilters());
+$('catalog-type-filter')?.addEventListener('change', () => applyCatalogFilters());
+$('catalog-weights-filter')?.addEventListener('change', () => applyCatalogFilters());
+
+document.querySelectorAll('.franchise-block').forEach(section => {
+  section.addEventListener('toggle', () => {
+    if (isProgrammaticToggle || isRestoringState) return;
+    const key = section.dataset.franchise || '';
+    if (section.open) {
+      manualOpenFranchises.add(key);
+    } else {
+      manualOpenFranchises.delete(key);
+    }
+    syncToggleAllButton();
+  });
+});
+
+$('toggle-all-btn')?.addEventListener('click', () => {
+  const visibleSections = [...document.querySelectorAll('.franchise-block')].filter(el => !el.hidden);
+  const currentlyAllOpen = visibleSections.length > 0 && visibleSections.every(el => el.open);
+  const nextOpen = !currentlyAllOpen;
+  isProgrammaticToggle = true;
+  document.querySelectorAll('.franchise-block').forEach(el => {
+    el.open = nextOpen;
+    const key = el.dataset.franchise || '';
+    if (nextOpen) manualOpenFranchises.add(key);
+    else manualOpenFranchises.delete(key);
+  });
+  isProgrammaticToggle = false;
+  syncToggleAllButton();
+});
+
+function compareNamesAsc(a, b) {
+  return String(a.dataset.name || '').localeCompare(String(b.dataset.name || ''), undefined, {
+    numeric: true,
+    sensitivity: 'base'
   });
 }
 
-$('catalog-filter').addEventListener('input', applyCatalogFilters);
-$('catalog-type-filter').addEventListener('change', applyCatalogFilters);
-$('catalog-weights-filter').addEventListener('change', applyCatalogFilters);
+function sortCatalogTables(column, forcedDirection = null) {
+  let asc = true;
+  if (forcedDirection === 'asc' || forcedDirection === 'desc') {
+    asc = forcedDirection === 'asc';
+  } else if (activeSortState.column === column) {
+    asc = activeSortState.direction !== 'asc';
+  } else {
+    asc = true;
+  }
 
-let allExpanded = true;
-$('toggle-all-btn').addEventListener('click', () => {
-  allExpanded = !allExpanded;
-  document.querySelectorAll('.franchise-block').forEach(el => { el.open = allExpanded; });
-  $('toggle-all-btn').textContent = allExpanded ? 'Collapse All' : 'Expand All';
-});
+  activeSortState = { column, direction: asc ? 'asc' : 'desc' };
 
-document.querySelectorAll('table.lora-table th[data-sort]').forEach(th => {
-  th.addEventListener('click', () => {
-    const key = th.dataset.sort;
-    const asc = th.dataset.dir !== 'asc';
-    th.dataset.dir = asc ? 'asc' : 'desc';
-    const tbody = th.closest('table').querySelector('tbody');
+  document.querySelectorAll('table.lora-table').forEach(table => {
+    const tbody = table.querySelector('tbody');
+    if (!tbody) return;
     const rows = [...tbody.querySelectorAll('tr.lora-row')];
     rows.sort((a, b) => {
-      const av = key === 'weights' ? Number(a.dataset.hasWeights) : (a.dataset[key] || '');
-      const bv = key === 'weights' ? Number(b.dataset.hasWeights) : (b.dataset[key] || '');
-      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
-      return asc ? cmp : -cmp;
+      if (column === 'published' || column === 'size') {
+        const rawA = column === 'published' ? a.dataset.publishedMs : a.dataset.sizeBytes;
+        const rawB = column === 'published' ? b.dataset.publishedMs : b.dataset.sizeBytes;
+        const numA = rawA !== undefined && rawA !== '' ? Number(rawA) : NaN;
+        const numB = rawB !== undefined && rawB !== '' ? Number(rawB) : NaN;
+        const knownA = Number.isFinite(numA);
+        const knownB = Number.isFinite(numB);
+        if (!knownA && !knownB) return compareNamesAsc(a, b);
+        if (!knownA) return 1;
+        if (!knownB) return -1;
+        const diff = numA - numB;
+        if (diff !== 0) return asc ? diff : -diff;
+        return compareNamesAsc(a, b);
+      }
+
+      if (column === 'base') {
+        const va = String(a.dataset.base || '').trim();
+        const vb = String(b.dataset.base || '').trim();
+        const knownA = Boolean(va) && va !== 'unknown';
+        const knownB = Boolean(vb) && vb !== 'unknown';
+        if (!knownA && !knownB) return compareNamesAsc(a, b);
+        if (!knownA) return 1;
+        if (!knownB) return -1;
+        const cmp = va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' });
+        if (cmp !== 0) return asc ? cmp : -cmp;
+        return compareNamesAsc(a, b);
+      }
+
+      const va = String(a.dataset[column] || '');
+      const vb = String(b.dataset[column] || '');
+      const cmp = va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' });
+      if (cmp !== 0) return asc ? cmp : -cmp;
+      return column === 'name' ? 0 : compareNamesAsc(a, b);
     });
     tbody.replaceChildren(...rows);
   });
+
+  document.querySelectorAll('table.lora-table th[data-sort]').forEach(th => {
+    const isMatch = th.dataset.sort === column;
+    th.classList.toggle('sort-active', isMatch);
+    th.dataset.dir = isMatch ? activeSortState.direction : '';
+    th.setAttribute('aria-sort', isMatch ? (asc ? 'ascending' : 'descending') : 'none');
+    const ind = th.querySelector('.sort-indicator');
+    if (ind) ind.textContent = isMatch ? (asc ? '▲' : '▼') : '';
+  });
+}
+
+document.querySelectorAll('table.lora-table th[data-sort]').forEach(th => {
+  th.addEventListener('click', (ev) => {
+    if (ev.target.closest('.col-resizer') || justResized) return;
+    sortCatalogTables(th.dataset.sort);
+  });
+});
+
+// Column resizing (persists across sessions, double-click resets to balanced responsive percentages)
+function applyColumnWidths(widths) {
+  const rootStyle = document.documentElement.style;
+  if (!Array.isArray(widths) || widths.length !== 5) {
+    DEFAULT_COL_PCTS.forEach((pct, idx) => {
+      rootStyle.setProperty('--lib-col-' + idx, pct);
+    });
+    rootStyle.setProperty('--lib-table-width', '100%');
+    activeColWidthsPx = null;
+    return;
+  }
+  const clamped = widths.map((val, idx) => {
+    const n = Number(val);
+    const fallback = MIN_COL_PX[idx] + 40;
+    return Math.round(Math.max(MIN_COL_PX[idx], Math.min(MAX_COL_PX[idx], Number.isFinite(n) ? n : fallback)));
+  });
+  const totalPx = clamped.reduce((acc, w) => acc + w, 0);
+  clamped.forEach((w, idx) => {
+    rootStyle.setProperty('--lib-col-' + idx, w + 'px');
+  });
+  rootStyle.setProperty('--lib-table-width', totalPx + 'px');
+  activeColWidthsPx = clamped;
+}
+
+try {
+  const savedWidths = JSON.parse(localStorage.getItem(LIB_COL_WIDTHS_KEY) || 'null');
+  if (Array.isArray(savedWidths) && savedWidths.length === 5) {
+    applyColumnWidths(savedWidths);
+  }
+} catch {}
+
+document.querySelectorAll('.col-resizer').forEach(handle => {
+  handle.addEventListener('dblclick', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    justResized = true;
+    applyColumnWidths(null);
+    try { localStorage.removeItem(LIB_COL_WIDTHS_KEY); } catch {}
+    setTimeout(() => { justResized = false; }, 50);
+  });
+
+  handle.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const colIdx = Number(handle.dataset.resize);
+    if (!Number.isFinite(colIdx) || colIdx < 0 || colIdx > 4) return;
+
+    const table = handle.closest('table');
+    let baseWidths = activeColWidthsPx ? [...activeColWidthsPx] : null;
+    if (!baseWidths && table) {
+      const ths = [...table.querySelectorAll('thead th')];
+      if (ths.length === 5) {
+        baseWidths = ths.map((th, i) => Math.max(MIN_COL_PX[i], Math.round(th.getBoundingClientRect().width)));
+      }
+    }
+    if (!baseWidths) {
+      baseWidths = [340, 190, 170, 150, 150];
+    }
+
+    const startX = ev.clientX;
+    const startW = baseWidths[colIdx];
+    handle.classList.add('resizing');
+
+    const onMove = (moveEv) => {
+      justResized = true;
+      const next = [...baseWidths];
+      next[colIdx] = Math.max(MIN_COL_PX[colIdx], Math.min(MAX_COL_PX[colIdx], startW + (moveEv.clientX - startX)));
+      applyColumnWidths(next);
+    };
+
+    const onUp = () => {
+      handle.classList.remove('resizing');
+      document.removeEventListener('pointermove', onMove);
+      if (activeColWidthsPx) {
+        try { localStorage.setItem(LIB_COL_WIDTHS_KEY, JSON.stringify(activeColWidthsPx)); } catch {}
+      }
+      setTimeout(() => { justResized = false; }, 50);
+    };
+
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp, { once: true });
+  });
+});
+
+// Preserve Main Library navigation position & highlight on return from Character page
+function saveLibraryNavigationState(entryId, franchiseKey) {
+  clearVisitedHighlight();
+  const expandedFranchises = [...document.querySelectorAll('.franchise-block')]
+    .filter(el => el.open)
+    .map(el => el.dataset.franchise || '')
+    .filter(Boolean);
+
+  const state = {
+    entryId: String(entryId || ''),
+    franchise: String(franchiseKey || ''),
+    searchQuery: $('catalog-filter')?.value || '',
+    typeFilter: $('catalog-type-filter')?.value || '',
+    weightsFilter: $('catalog-weights-filter')?.value || '',
+    expandedFranchises,
+    sort: { column: activeSortState.column || '', direction: activeSortState.direction || 'asc' },
+    civitaiSearchOpen: Boolean($('civitai-search-section')?.open),
+    scrollY: window.scrollY,
+    scrollX: window.scrollX
+  };
+  try {
+    sessionStorage.setItem(LIB_RETURN_STATE_KEY, JSON.stringify(state));
+  } catch {}
+}
+
+document.querySelectorAll('tr.lora-row a.char-link').forEach(link => {
+  const row = link.closest('tr.lora-row');
+  const section = link.closest('.franchise-block');
+  if (!row) return;
+  const saveFn = () => {
+    saveLibraryNavigationState(row.dataset.entryId || '', section ? section.dataset.franchise : '');
+  };
+  link.addEventListener('click', saveFn);
+});
+
+document.querySelectorAll('.topbar-nav a').forEach(navLink => {
+  navLink.addEventListener('click', () => {
+    const href = String(navLink.getAttribute('href') || '');
+    if (href !== '/downloads/index.html' && href !== '/') {
+      try {
+        sessionStorage.removeItem(LIB_RETURN_ARMED_KEY);
+        sessionStorage.removeItem(LIB_RETURN_STATE_KEY);
+      } catch {}
+    }
+  });
+});
+
+function restoreLibraryReturnStateIfArmed() {
+  let armedEntryId = '';
+  let saved = null;
+  try {
+    armedEntryId = sessionStorage.getItem(LIB_RETURN_ARMED_KEY) || '';
+    const rawSaved = sessionStorage.getItem(LIB_RETURN_STATE_KEY);
+    if (rawSaved) saved = JSON.parse(rawSaved);
+    sessionStorage.removeItem(LIB_RETURN_ARMED_KEY);
+    sessionStorage.removeItem(LIB_RETURN_STATE_KEY);
+  } catch {}
+
+  if (!armedEntryId) {
+    syncToggleAllButton();
+    return;
+  }
+
+  isRestoringState = true;
+  try {
+    if (saved && typeof saved === 'object') {
+      if ($('catalog-filter') && typeof saved.searchQuery === 'string') {
+        $('catalog-filter').value = saved.searchQuery;
+      }
+      if ($('catalog-type-filter') && typeof saved.typeFilter === 'string') {
+        $('catalog-type-filter').value = saved.typeFilter;
+      }
+      if ($('catalog-weights-filter') && typeof saved.weightsFilter === 'string') {
+        $('catalog-weights-filter').value = saved.weightsFilter;
+      }
+      if (saved.civitaiSearchOpen && $('civitai-search-section')) {
+        $('civitai-search-section').open = true;
+      }
+      if (saved.sort && saved.sort.column) {
+        sortCatalogTables(saved.sort.column, saved.sort.direction || 'asc');
+      }
+      applyCatalogFilters({ preserveOpen: true, skipClearHighlight: true });
+
+      const openSet = new Set(Array.isArray(saved.expandedFranchises) ? saved.expandedFranchises : []);
+      manualOpenFranchises.clear();
+      document.querySelectorAll('.franchise-block').forEach(sec => {
+        const key = sec.dataset.franchise || '';
+        const shouldOpen = openSet.has(key);
+        sec.open = shouldOpen;
+        if (shouldOpen) manualOpenFranchises.add(key);
+      });
+    }
+
+    const targetId = armedEntryId || (saved && saved.entryId) || '';
+    const targetRow = [...document.querySelectorAll('tr.lora-row')].find(
+      row => row.dataset.entryId === targetId
+    );
+    if (targetRow) {
+      const parentSection = targetRow.closest('.franchise-block');
+      if (parentSection) {
+        parentSection.hidden = false;
+        parentSection.open = true;
+        manualOpenFranchises.add(parentSection.dataset.franchise || '');
+      }
+      if (targetRow.hidden) {
+        targetRow.hidden = false;
+      }
+      clearVisitedHighlight();
+      targetRow.classList.add('last-visited-row');
+    }
+
+    syncToggleAllButton();
+
+    requestAnimationFrame(() => {
+      if (saved && typeof saved.scrollY === 'number' && Number.isFinite(saved.scrollY)) {
+        window.scrollTo({
+          left: Math.max(0, Number(saved.scrollX) || 0),
+          top: Math.max(0, Number(saved.scrollY)),
+          behavior: 'auto'
+        });
+      }
+      if (targetRow && !targetRow.hidden) {
+        const rect = targetRow.getBoundingClientRect();
+        const minTop = 64;
+        const maxBottom = window.innerHeight - 16;
+        if (rect.top < minTop || rect.bottom > maxBottom) {
+          targetRow.scrollIntoView({ block: 'center', behavior: 'auto' });
+        }
+      }
+    });
+  } finally {
+    isRestoringState = false;
+  }
+}
+
+restoreLibraryReturnStateIfArmed();
+window.addEventListener('pageshow', (ev) => {
+  if (ev.persisted) restoreLibraryReturnStateIfArmed();
 });
 
 // Hover thumbnail preview
