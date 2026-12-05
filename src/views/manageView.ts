@@ -548,6 +548,13 @@ export function renderManageView(data: ManageViewData): string {
           </div>
           <input type="checkbox" id="pref-mature" ${settings.matureEnabled ? "checked" : ""}>
         </div>
+        <div class="toggle-line">
+          <div>
+            <strong>Open LoRA Details Page After Download</strong>
+            <span>Automatically navigate to the downloaded LoRA's page after URL downloads complete. Off by default so Search Civitai Models stays open.</span>
+          </div>
+          <input type="checkbox" id="pref-open-details" ${settings.openDetailsAfterDownload ? "checked" : ""}>
+        </div>
       </div>
 
       <div class="card">
@@ -1094,7 +1101,8 @@ async function saveDownloadPrefs() {
       body: JSON.stringify({
         model_files: $('pref-model-files').checked,
         images: $('pref-images').checked,
-        descriptions: $('pref-descriptions').checked
+        descriptions: $('pref-descriptions').checked,
+        open_details_after_download: Boolean($('pref-open-details')?.checked)
       })
     });
     const data = await res.json();
@@ -1107,6 +1115,7 @@ async function saveDownloadPrefs() {
 $('pref-model-files').addEventListener('change', saveDownloadPrefs);
 $('pref-images').addEventListener('change', saveDownloadPrefs);
 $('pref-descriptions').addEventListener('change', saveDownloadPrefs);
+$('pref-open-details')?.addEventListener('change', saveDownloadPrefs);
 
 $('pref-mature').addEventListener('change', async () => {
   const want = $('pref-mature').checked;

@@ -28,6 +28,10 @@ export interface DownloadJob {
   speed_bytes_per_second?: number;
   asset_name?: string;
   model_name?: string;
+  civitai_model_id?: string | null;
+  source_url?: string | null;
+  franchise?: string | null;
+  character_name?: string | null;
   version_index?: number;
   version_total?: number;
   version_name?: string;
@@ -51,7 +55,7 @@ export class DownloadJobManager {
     this.historyLimit = historyLimit;
   }
 
-  submit(task: JobTask): string {
+  submit(task: JobTask, initialMeta?: Partial<DownloadJob>): string {
     const jobId = crypto.randomUUID().replace(/-/g, "");
     const control = new DownloadControl();
     this.jobs.set(jobId, {
@@ -60,6 +64,11 @@ export class DownloadJobManager {
       stage: "queued",
       message: "Waiting for the download worker...",
       progress_percent: 0,
+      model_name: initialMeta?.model_name,
+      civitai_model_id: initialMeta?.civitai_model_id ?? null,
+      source_url: initialMeta?.source_url ?? null,
+      franchise: initialMeta?.franchise ?? null,
+      character_name: initialMeta?.character_name ?? null,
       created_at: new Date().toISOString(),
       result: null,
       error: null,

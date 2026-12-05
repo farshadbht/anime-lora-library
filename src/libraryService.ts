@@ -11,9 +11,16 @@ import {
   addFranchise,
   findFranchise,
   FRANCHISE_TYPES,
+  FranchiseEntry,
+  FranchiseType,
   loadCatalog,
   updateFranchise,
 } from "./franchiseCatalog.js";
+import {
+  buildCatalogRecognitionIndex,
+  CatalogIndex,
+  resolveCivitaiMetadataFromModel,
+} from "./civitaiMetadataResolver.js";
 import {
   buildCategoryLookupContext,
   detectCandidateCategory,
@@ -409,6 +416,7 @@ export function initializeData(): void {
         images: true,
         model_files: true,
         descriptions: true,
+        open_details_after_download: false,
       },
       content_preferences: { mature_content_enabled: false },
       comfyui_lora_directory: "",
@@ -422,6 +430,7 @@ export function initializeData(): void {
         images: true,
         model_files: true,
         descriptions: true,
+        open_details_after_download: false,
       };
       dirty = true;
     } else {
@@ -435,6 +444,10 @@ export function initializeData(): void {
       }
       if (currentSettings.download.descriptions === undefined) {
         currentSettings.download.descriptions = true;
+        dirty = true;
+      }
+      if (currentSettings.download.open_details_after_download === undefined) {
+        currentSettings.download.open_details_after_download = false;
         dirty = true;
       }
     }
@@ -494,10 +507,12 @@ export function getAppSettings(): Record<string, any> {
     success: true,
     mature_content_enabled: matureContentEnabled(settings),
     download_model_files: Boolean(downloadPrefs.model_files ?? true),
+    open_details_after_download: Boolean(downloadPrefs.open_details_after_download ?? false),
     download: {
       images: Boolean(downloadPrefs.images ?? true),
       model_files: Boolean(downloadPrefs.model_files ?? true),
       descriptions: Boolean(downloadPrefs.descriptions ?? true),
+      open_details_after_download: Boolean(downloadPrefs.open_details_after_download ?? false),
     },
     api_key_configured: Boolean(String(rawSettings.api_key || settings.api_key || "").trim()),
     download_directory: DOWNLOADS,
@@ -528,10 +543,12 @@ export function updateDownloadPreferences(prefs: {
   model_files?: boolean;
   images?: boolean;
   descriptions?: boolean;
+  open_details_after_download?: boolean;
 }): {
   success: boolean;
   download: Record<string, boolean>;
   download_model_files: boolean;
+  open_details_after_download: boolean;
 } {
   if (!prefs || typeof prefs !== "object") {
     throw new Error("Download preferences payload is required.");
@@ -541,6 +558,7 @@ export function updateDownloadPreferences(prefs: {
     images: true,
     model_files: true,
     descriptions: true,
+    open_details_after_download: false,
   };
 
   if (typeof prefs.model_files === "boolean") {
@@ -552,6 +570,9 @@ export function updateDownloadPreferences(prefs: {
   if (typeof prefs.descriptions === "boolean") {
     settings.download.descriptions = prefs.descriptions;
   }
+  if (typeof prefs.open_details_after_download === "boolean") {
+    settings.download.open_details_after_download = prefs.open_details_after_download;
+  }
 
   writeSettings(settings);
   return {
@@ -560,8 +581,10 @@ export function updateDownloadPreferences(prefs: {
       images: Boolean(settings.download.images ?? true),
       model_files: Boolean(settings.download.model_files ?? true),
       descriptions: Boolean(settings.download.descriptions ?? true),
+      open_details_after_download: Boolean(settings.download.open_details_after_download ?? false),
     },
     download_model_files: Boolean(settings.download.model_files ?? true),
+    open_details_after_download: Boolean(settings.download.open_details_after_download ?? false),
   };
 }
 
@@ -1108,6 +1131,60 @@ function scoreCjkTermSet(
   };
 }
 
+interface SearchRecognitionContext {
+  catalog: FranchiseEntry[];
+  catalogIndex: CatalogIndex;
+  libraryByModelId: Map<string, { franchise: string; type: FranchiseType; entryId: string }>;
+}
+
+function buildSearchRecognitionContext(): SearchRecognitionContext {
+  const library = readLibrary();
+  const catalog = loadCatalog(
+    CATALOG_PATH,
+    CATALOG_SEED_PATH,
+    (library.anime || []).map((item: any) => item?.name)
+  );
+  const catalogIndex = buildCatalogRecognitionIndex(catalog);
+  const typeByName = new Map<string, FranchiseType>(
+    catalog.map((c) => [c.name.toLowerCase(), c.type])
+  );
+  const libraryByModelId = new Map<
+    string,
+    { franchise: string; type: FranchiseType; entryId: string }
+  >();
+
+  for (const animeEntry of library.anime || []) {
+    if (!animeEntry || typeof animeEntry !== "object") continue;
+    const fName = String(animeEntry.name || "").trim();
+    if (!fName) continue;
+    const fType = typeByName.get(fName.toLowerCase()) || "Anime / Manga";
+    for (const c of animeEntry.characters || []) {
+      if (!c || typeof c !== "object") continue;
+      let mid =
+        c.civitai_model_id ??
+        c.model_id ??
+        c.metadata?.civitai_model_id ??
+        c.metadata?.model_id ??
+        c.metadata?.id;
+      if ((mid === undefined || mid === null || !String(mid).trim()) && (c.source || c.metadata?.source)) {
+        try {
+          mid = CivitaiAPI.parseModelUrl(String(c.source || c.metadata?.source)).modelId;
+        } catch {
+          mid = null;
+        }
+      }
+      if (mid !== undefined && mid !== null && String(mid).trim()) {
+        libraryByModelId.set(String(mid).trim(), {
+          franchise: fName,
+          type: fType,
+          entryId: String(c.id || ""),
+        });
+      }
+    }
+  }
+  return { catalog, catalogIndex, libraryByModelId };
+}
+
 function mapCivitaiSearchModel(
   model: any,
   siteRoot: string,
@@ -1115,7 +1192,8 @@ function mapCivitaiSearchModel(
   multilingualEval?: {
     plan: MultilingualSearchPlan;
     discoveredByLanguages: Set<SearchLanguageCode>;
-  }
+  },
+  recognitionCtx?: SearchRecognitionContext
 ): Record<string, any> {
   const stats = model.stats || {};
   const creator = model.creator || {};
@@ -1252,6 +1330,40 @@ function mapCivitaiSearchModel(
     );
   }
 
+  let recognizedCharacterName: string | null = null;
+  let recognizedFranchise: string | null = null;
+  let recognizedFranchiseType: FranchiseType = "Anime / Manga";
+  let recognizedCatalogMatched = false;
+  let inLibraryEntry: { franchise: string; type: FranchiseType; entryId: string } | null = null;
+
+  if (recognitionCtx) {
+    const libMatch =
+      modelId !== undefined && modelId !== null
+        ? recognitionCtx.libraryByModelId.get(String(modelId)) || null
+        : null;
+    inLibraryEntry = libMatch;
+    const rec = resolveCivitaiMetadataFromModel(
+      {
+        name,
+        creator: { username },
+        type: model.type || "LORA",
+        baseModel: latest.baseModel || baseModels[0] || "",
+        tags,
+        trainedWords,
+        description,
+      },
+      recognitionCtx.catalog,
+      {
+        catalogIndex: recognitionCtx.catalogIndex,
+        existingFranchiseHint: libMatch ? { franchise: libMatch.franchise, type: libMatch.type } : null,
+      }
+    );
+    recognizedCharacterName = rec.character_name || null;
+    recognizedFranchise = rec.franchise;
+    recognizedFranchiseType = rec.franchise_type;
+    recognizedCatalogMatched = rec.catalog_matched;
+  }
+
   return {
     id: modelId,
     name,
@@ -1280,6 +1392,13 @@ function mapCivitaiSearchModel(
     updatedAt: model.lastVersionAt ?? null,
     matchedLanguages,
     discoveredLanguages,
+    recognizedCharacterName,
+    recognizedFranchise,
+    recognizedFranchiseType,
+    recognizedCatalogMatched,
+    inLibrary: Boolean(inLibraryEntry),
+    libraryEntryId: inLibraryEntry?.entryId || null,
+    libraryFranchise: inLibraryEntry?.franchise || null,
     ...relevance,
   };
 }
@@ -1375,6 +1494,7 @@ export async function searchCivitaiModels(
   const maxTotalPages = Math.ceil(targetCount / 100);
   const civitaiSort = typeof f.sort === "string" && f.sort.trim() ? f.sort.trim() : null;
   const siteRoot = matureEnabled ? "https://civitai.red" : "https://civitai.com";
+  const recognitionCtx = buildSearchRecognitionContext();
 
   // ── MULTILINGUAL AI SEARCH MODE ───────────────────────────────────────────
   if (effectiveSearchPrefs.multilingual_enabled) {
@@ -1599,11 +1719,18 @@ export async function searchCivitaiModels(
     }
 
     const items = allRawEntries.map((entry) =>
-      mapCivitaiSearchModel(entry.model, siteRoot, parsedQuery, {
-        plan,
-        discoveredByLanguages: entry.discoveredByLanguages,
-      })
+      mapCivitaiSearchModel(
+        entry.model,
+        siteRoot,
+        parsedQuery,
+        {
+          plan,
+          discoveredByLanguages: entry.discoveredByLanguages,
+        },
+        recognitionCtx
+      )
     );
+    rememberCreatorsFromModels(items.map((it) => it.creator));
 
     items.sort((a, b) => {
       if ((b.matchTier || 1) !== (a.matchTier || 1)) {
@@ -1703,7 +1830,7 @@ export async function searchCivitaiModels(
           if (seenIds.has(modelId)) continue;
           seenIds.add(modelId);
         }
-        items.push(mapCivitaiSearchModel(model, siteRoot, parsedQuery));
+        items.push(mapCivitaiSearchModel(model, siteRoot, parsedQuery, undefined, recognitionCtx));
         if (items.length >= targetCount) break;
       }
 
@@ -1761,6 +1888,8 @@ export async function searchCivitaiModels(
       }
     }
   }
+
+  rememberCreatorsFromModels(items.map((it) => it.creator));
 
   // Rank best multi-word matches first before sending to client
   items.sort((a, b) => {
@@ -3444,9 +3573,31 @@ export interface CharacterNameCheckItem {
 interface CachedCivitaiModelNameEntry {
   id: number;
   name: string;
+  creator?: string;
+  baseModel?: string;
+  type?: string;
+  description?: string;
   tags: string[];
   trainedWords: string[];
   fetched_at: string;
+}
+
+const RECENT_SEARCH_CREATORS = new Set<string>();
+const CREATOR_API_CACHE = new Map<
+  string,
+  { ts: number; items: Array<{ username: string; modelCount?: number }> }
+>();
+
+function rememberCreatorsFromModels(names: Array<unknown>): void {
+  for (const raw of names) {
+    const cleaned = String(raw || "").trim();
+    if (!cleaned || ["Unknown", "Unknown Creator", "Local Upload"].includes(cleaned)) continue;
+    RECENT_SEARCH_CREATORS.add(cleaned);
+    if (RECENT_SEARCH_CREATORS.size > 400) {
+      const oldest = RECENT_SEARCH_CREATORS.values().next().value;
+      if (oldest) RECENT_SEARCH_CREATORS.delete(oldest);
+    }
+  }
 }
 
 function parsePositiveCivitaiModelId(raw: unknown): string | null {
@@ -3605,9 +3756,24 @@ export async function checkCharacterNames(options?: {
                     Array.isArray(v?.trainedWords) ? v.trainedWords.map(String) : []
                   )
                 : [];
+              const creatorName =
+                model.creator && typeof model.creator === "object"
+                  ? String(model.creator.username || "").trim()
+                  : "";
+              if (creatorName) rememberCreatorsFromModels([creatorName]);
               modelCache[modelId] = {
                 id: Number(model.id || modelId),
                 name: String(model.name),
+                creator: creatorName || undefined,
+                baseModel:
+                  Array.isArray(model.modelVersions) && model.modelVersions[0]?.baseModel
+                    ? String(model.modelVersions[0].baseModel).trim()
+                    : undefined,
+                type: typeof model.type === "string" ? model.type : undefined,
+                description:
+                  typeof model.description === "string"
+                    ? model.description.slice(0, 1500)
+                    : undefined,
                 tags: Array.isArray(model.tags) ? model.tags.map(String) : [],
                 trainedWords,
                 fetched_at: new Date().toISOString(),
@@ -3875,5 +4041,597 @@ export function applyCharacterNameUpdates(updatesInput: unknown): {
     errors,
   };
 }
+
+function findLibraryDuplicateByModelId(
+  library: { anime: any[] },
+  modelId: string | number
+): { entry_id: string; name: string; franchise: string; url: string } | null {
+  const targetId = String(modelId || "").trim();
+  if (!targetId) return null;
+  for (const anime of library.anime || []) {
+    if (!anime || typeof anime !== "object") continue;
+    const fName = String(anime.name || "Uncategorized");
+    for (const c of anime.characters || []) {
+      if (!c || typeof c !== "object") continue;
+      let matched = false;
+      const directId =
+        c.civitai_model_id ??
+        c.model_id ??
+        c.metadata?.civitai_model_id ??
+        c.metadata?.model_id ??
+        c.metadata?.id;
+      if (directId !== undefined && directId !== null && String(directId).trim() === targetId) {
+        matched = true;
+      } else {
+        const entrySource = String(c.source || c.metadata?.source || "").trim();
+        if (entrySource) {
+          try {
+            if (String(CivitaiAPI.parseModelUrl(entrySource).modelId) === targetId) {
+              matched = true;
+            }
+          } catch {
+            // ignore non-civitai source URLs
+          }
+        }
+      }
+      if (!matched) {
+        try {
+          const root = resolveEntryStoragePath(c, DOWNLOADS);
+          const diskMeta = readModelMetadata(root);
+          const diskId = diskMeta?.id ?? diskMeta?.civitai_model_id ?? diskMeta?.model_id;
+          if (diskId !== undefined && diskId !== null && String(diskId).trim() === targetId) {
+            matched = true;
+          } else if (diskMeta?.source) {
+            try {
+              if (String(CivitaiAPI.parseModelUrl(String(diskMeta.source)).modelId) === targetId) {
+                matched = true;
+              }
+            } catch {
+              // ignore non-civitai source URLs
+            }
+          }
+        } catch {
+          // ignore unreadable entry path
+        }
+      }
+      if (matched) {
+        const entryId = String(c.id || c.folder || "");
+        return {
+          entry_id: entryId,
+          name: String(c.name || c.folder || targetId),
+          franchise: fName,
+          url: `/lora/${encodeURIComponent(entryId)}`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function findActiveJobForModel(
+  modelId: string | number | null,
+  normalizedUrl?: string | null
+): { job_id: string; status: string; model_name?: string | null } | null {
+  const activeStatuses = new Set(["queued", "running", "paused", "cancelling"]);
+  const targetId = modelId !== null && modelId !== undefined ? String(modelId).trim() : "";
+  const targetUrl = normalizedUrl ? String(normalizedUrl).trim().toLowerCase() : "";
+
+  for (const job of DOWNLOAD_JOBS.list()) {
+    if (!activeStatuses.has(job.status)) continue;
+    const jobModelId = job.civitai_model_id ? String(job.civitai_model_id).trim() : "";
+    if (targetId && jobModelId && jobModelId === targetId) {
+      return { job_id: job.job_id, status: job.status, model_name: job.model_name || null };
+    }
+    if (targetUrl && job.source_url) {
+      const jobUrlNorm = String(job.source_url).trim().toLowerCase();
+      if (jobUrlNorm === targetUrl) {
+        return { job_id: job.job_id, status: job.status, model_name: job.model_name || null };
+      }
+      try {
+        const parsedJob = CivitaiAPI.parseModelUrl(job.source_url);
+        if (targetId && String(parsedJob.modelId) === targetId) {
+          return { job_id: job.job_id, status: job.status, model_name: job.model_name || null };
+        }
+      } catch {
+        // ignore unparseable url
+      }
+    }
+  }
+  return null;
+}
+
+export async function resolveCivitaiMetadata(input: {
+  url?: string | null;
+  model?: Record<string, any> | null;
+  fallback_title?: string | null;
+  fetch_remote?: boolean;
+}): Promise<Record<string, any>> {
+  const rawUrl = String(input?.url || "").trim();
+  const providedModel =
+    input?.model && typeof input.model === "object" && !Array.isArray(input.model)
+      ? input.model
+      : null;
+
+  let modelId: number | null = null;
+  let versionId: number | null = null;
+  let canonicalUrl = rawUrl;
+
+  if (rawUrl) {
+    const parsed = CivitaiAPI.parseModelUrl(rawUrl);
+    modelId = parsed.modelId;
+    versionId = parsed.versionId;
+  } else if (providedModel?.id !== undefined && providedModel?.id !== null) {
+    const parsedNum = Number(providedModel.id);
+    if (Number.isFinite(parsedNum) && parsedNum > 0) {
+      modelId = Math.trunc(parsedNum);
+    }
+  }
+
+  const settings = readSettings();
+  const siteRoot = matureContentEnabled(settings) ? "https://civitai.red" : "https://civitai.com";
+  if (!canonicalUrl && modelId) {
+    canonicalUrl = `${siteRoot}/models/${modelId}${versionId ? `?modelVersionId=${versionId}` : ""}`;
+  }
+
+  const library = readLibrary();
+  const catalog = loadCatalog(
+    CATALOG_PATH,
+    CATALOG_SEED_PATH,
+    (library.anime || []).map((item: any) => item?.name)
+  );
+  const catalogIndex = buildCatalogRecognitionIndex(catalog);
+  const alreadyInLibrary = modelId ? findLibraryDuplicateByModelId(library, modelId) : null;
+  const alreadyQueuedJob = findActiveJobForModel(modelId, canonicalUrl);
+
+  let effectiveModel: Record<string, any> | null = providedModel;
+  let source: "payload" | "civitai_cache" | "civitai_api" | "none" = providedModel ? "payload" : "none";
+  let warning: string | null = null;
+
+  const modelCache = readJsonSafe<Record<string, CachedCivitaiModelNameEntry>>(
+    CIVITAI_MODEL_NAME_CACHE_PATH,
+    {}
+  );
+
+  if (!effectiveModel && modelId) {
+    const cached = modelCache[String(modelId)];
+    if (cached && cached.name) {
+      effectiveModel = {
+        id: cached.id || modelId,
+        name: cached.name,
+        creator: cached.creator ? { username: cached.creator } : undefined,
+        baseModel: cached.baseModel,
+        type: cached.type || "LORA",
+        description: cached.description || "",
+        tags: cached.tags || [],
+        trainedWords: cached.trainedWords || [],
+      };
+      source = "civitai_cache";
+    }
+  }
+
+  if (!effectiveModel && modelId && input?.fetch_remote !== false) {
+    const proxyUrl = String(settings.proxy_url || process.env.CIVITAI_PROXY_URL || "").trim() || null;
+    const api = new CivitaiAPI(settings.api_key, matureContentEnabled(settings), proxyUrl);
+    try {
+      const remoteModel = await api.getModel(modelId);
+      if (remoteModel && typeof remoteModel === "object" && remoteModel.name) {
+        effectiveModel = remoteModel;
+        source = "civitai_api";
+        const creatorName =
+          remoteModel.creator && typeof remoteModel.creator === "object"
+            ? String(remoteModel.creator.username || "").trim()
+            : "";
+        if (creatorName) rememberCreatorsFromModels([creatorName]);
+        const trainedWords = Array.isArray(remoteModel.modelVersions)
+          ? remoteModel.modelVersions.flatMap((v: any) =>
+              Array.isArray(v?.trainedWords) ? v.trainedWords.map(String) : []
+            )
+          : [];
+        modelCache[String(modelId)] = {
+          id: Number(remoteModel.id || modelId),
+          name: String(remoteModel.name),
+          creator: creatorName || undefined,
+          baseModel:
+            Array.isArray(remoteModel.modelVersions) && remoteModel.modelVersions[0]?.baseModel
+              ? String(remoteModel.modelVersions[0].baseModel).trim()
+              : undefined,
+          type: typeof remoteModel.type === "string" ? remoteModel.type : undefined,
+          description:
+            typeof remoteModel.description === "string"
+              ? remoteModel.description.slice(0, 1500)
+              : undefined,
+          tags: Array.isArray(remoteModel.tags) ? remoteModel.tags.map(String) : [],
+          trainedWords,
+          fetched_at: new Date().toISOString(),
+        };
+        writeJsonAtomic(CIVITAI_MODEL_NAME_CACHE_PATH, modelCache, 2);
+      }
+    } catch (err: any) {
+      warning = err?.message || String(err);
+    }
+  }
+
+  const recognized = resolveCivitaiMetadataFromModel(effectiveModel, catalog, {
+    catalogIndex,
+    fallbackTitle: input?.fallback_title || null,
+    existingFranchiseHint: alreadyInLibrary
+      ? {
+          franchise: alreadyInLibrary.franchise,
+          type:
+            catalog.find((c) => c.name.toLowerCase() === alreadyInLibrary.franchise.toLowerCase())
+              ?.type || "Anime / Manga",
+        }
+      : null,
+  });
+
+  if (recognized.creator) {
+    rememberCreatorsFromModels([recognized.creator]);
+  }
+
+  return {
+    success: true,
+    model_id: modelId,
+    version_id: versionId,
+    canonical_url: canonicalUrl,
+    source,
+    warning,
+    already_in_library: alreadyInLibrary,
+    already_queued_job: alreadyQueuedJob,
+    ...recognized,
+  };
+}
+
+export async function suggestCreators(
+  queryInput: unknown,
+  options?: { limit?: number; include_remote?: boolean }
+): Promise<{
+  success: boolean;
+  query: string;
+  suggestions: Array<{ username: string; source: string; modelCount?: number }>;
+}> {
+  const query = String(queryInput || "").trim();
+  const qLower = query.toLowerCase();
+  const limit = Math.max(1, Math.min(Number(options?.limit || 15), 30));
+
+  const combined = new Map<
+    string,
+    { username: string; source: string; priority: number; modelCount?: number }
+  >();
+  const addCandidate = (
+    rawName: unknown,
+    source: string,
+    priority: number,
+    modelCount?: number
+  ) => {
+    const cleaned = String(rawName || "").trim();
+    if (!cleaned || ["Unknown", "Unknown Creator", "Local Upload"].includes(cleaned)) return;
+    if (qLower && !cleaned.toLowerCase().includes(qLower)) return;
+    const key = cleaned.toLowerCase();
+    const existing = combined.get(key);
+    if (!existing) {
+      combined.set(key, { username: cleaned, source, priority, modelCount });
+    } else if (modelCount !== undefined && existing.modelCount === undefined) {
+      existing.modelCount = modelCount;
+    }
+  };
+
+  // 1. Local library entries (Metadata.json / entry.metadata)
+  const library = readLibrary();
+  for (const anime of library.anime || []) {
+    if (!anime || typeof anime !== "object") continue;
+    for (const c of anime.characters || []) {
+      if (!c || typeof c !== "object") continue;
+      const rawInlineCreator = c.metadata?.creator ?? c.creator;
+      let creatorName = String(
+        typeof rawInlineCreator === "string" ? rawInlineCreator : rawInlineCreator?.username || ""
+      ).trim();
+      if (!creatorName) {
+        try {
+          const root = resolveEntryStoragePath(c, DOWNLOADS);
+          const diskMeta = readModelMetadata(root);
+          const rawDiskCreator = diskMeta?.creator;
+          creatorName = String(
+            typeof rawDiskCreator === "string" ? rawDiskCreator : rawDiskCreator?.username || ""
+          ).trim();
+        } catch {
+          creatorName = "";
+        }
+      }
+      addCandidate(creatorName, "Library", 3);
+    }
+  }
+
+  // 2. Cached model metadata & recently viewed search creators
+  for (const recentCreator of RECENT_SEARCH_CREATORS) {
+    addCandidate(recentCreator, "Recent search", 2);
+  }
+  const modelCache = readJsonSafe<Record<string, CachedCivitaiModelNameEntry>>(
+    CIVITAI_MODEL_NAME_CACHE_PATH,
+    {}
+  );
+  for (const entry of Object.values(modelCache)) {
+    if (entry && entry.creator) {
+      addCandidate(entry.creator, "Cached model", 2);
+    }
+  }
+
+  // 3. Optional remote Civitai creators discovery (cached for 5 minutes, fails gracefully)
+  if (options?.include_remote !== false && qLower.length >= 2) {
+    const cachedApi = CREATOR_API_CACHE.get(qLower);
+    let remoteItems: Array<{ username: string; modelCount?: number }> = [];
+    if (cachedApi && Date.now() - cachedApi.ts < 5 * 60 * 1000) {
+      remoteItems = cachedApi.items;
+    } else {
+      try {
+        const settings = readSettings();
+        const proxyUrl =
+          String(settings.proxy_url || process.env.CIVITAI_PROXY_URL || "").trim() || null;
+        const api = new CivitaiAPI(settings.api_key, matureContentEnabled(settings), proxyUrl);
+        remoteItems = await api.searchCreators(query, 15);
+        CREATOR_API_CACHE.set(qLower, { ts: Date.now(), items: remoteItems });
+        if (CREATOR_API_CACHE.size > 120) {
+          const firstKey = CREATOR_API_CACHE.keys().next().value;
+          if (firstKey) CREATOR_API_CACHE.delete(firstKey);
+        }
+      } catch {
+        remoteItems = [];
+      }
+    }
+    for (const item of remoteItems) {
+      addCandidate(item.username, "Civitai", 1, item.modelCount);
+    }
+  }
+
+  const ranked = Array.from(combined.values()).sort((a, b) => {
+    const aStarts = qLower && a.username.toLowerCase().startsWith(qLower) ? 1 : 0;
+    const bStarts = qLower && b.username.toLowerCase().startsWith(qLower) ? 1 : 0;
+    if (aStarts !== bStarts) return bStarts - aStarts;
+    if (a.priority !== b.priority) return b.priority - a.priority;
+    if ((b.modelCount || 0) !== (a.modelCount || 0)) {
+      return (b.modelCount || 0) - (a.modelCount || 0);
+    }
+    return a.username.toLowerCase().localeCompare(b.username.toLowerCase());
+  });
+
+  return {
+    success: true,
+    query,
+    suggestions: ranked.slice(0, limit).map(({ username, source, modelCount }) => ({
+      username,
+      source,
+      modelCount,
+    })),
+  };
+}
+
+export interface BatchDownloadRequestItem {
+  url: string;
+  anime?: string | null;
+  franchise_type?: string | null;
+  character_name?: string | null;
+  model_metadata?: Record<string, any> | null;
+}
+
+export async function startBatchDownloads(
+  itemsInput: unknown,
+  defaults?: { default_anime?: string | null; default_franchise_type?: string | null }
+): Promise<{
+  success: boolean;
+  queued_count: number;
+  skipped_count: number;
+  unresolved_count: number;
+  queued_items: Array<{
+    job_id: string;
+    url: string;
+    model_id: number;
+    model_name: string;
+    franchise: string;
+    franchise_type: string;
+    character_name: string | null;
+  }>;
+  skipped_items: Array<{
+    url: string;
+    model_id: number | null;
+    model_name: string;
+    reason: string;
+    message: string;
+    entry_url?: string | null;
+    job_id?: string | null;
+  }>;
+  unresolved_items: Array<{
+    url: string;
+    model_id: number | null;
+    model_name: string;
+    character_name: string;
+    suggested_franchise_type: string;
+    reason: string;
+  }>;
+}> {
+  if (!Array.isArray(itemsInput) || itemsInput.length === 0) {
+    throw new Error("Select at least one LoRA model to download.");
+  }
+
+  const defaultAnime = String(defaults?.default_anime || "").trim();
+  const defaultType = String(defaults?.default_franchise_type || "").trim() || null;
+
+  const library = readLibrary();
+  const catalog = loadCatalog(
+    CATALOG_PATH,
+    CATALOG_SEED_PATH,
+    (library.anime || []).map((item: any) => item?.name)
+  );
+  const catalogIndex = buildCatalogRecognitionIndex(catalog);
+
+  const seenModelIds = new Set<string>();
+  const seenUrls = new Set<string>();
+
+  const queuedItems: Array<{
+    job_id: string;
+    url: string;
+    model_id: number;
+    model_name: string;
+    franchise: string;
+    franchise_type: string;
+    character_name: string | null;
+  }> = [];
+  const skippedItems: Array<{
+    url: string;
+    model_id: number | null;
+    model_name: string;
+    reason: string;
+    message: string;
+    entry_url?: string | null;
+    job_id?: string | null;
+  }> = [];
+  const unresolvedItems: Array<{
+    url: string;
+    model_id: number | null;
+    model_name: string;
+    character_name: string;
+    suggested_franchise_type: string;
+    reason: string;
+  }> = [];
+
+  for (const rawItem of itemsInput) {
+    if (!rawItem || typeof rawItem !== "object") continue;
+    const item = rawItem as BatchDownloadRequestItem;
+    const url = String(item.url || "").trim();
+    if (!url) continue;
+
+    let parsed: { modelId: number; versionId: number | null };
+    try {
+      parsed = CivitaiAPI.parseModelUrl(url);
+    } catch (err: any) {
+      skippedItems.push({
+        url,
+        model_id: null,
+        model_name: String(item.model_metadata?.name || url),
+        reason: "invalid_url",
+        message: err?.message || "Invalid Civitai model URL.",
+      });
+      continue;
+    }
+
+    const modelIdKey = String(parsed.modelId);
+    const urlKey = url.toLowerCase();
+    if (seenModelIds.has(modelIdKey) || seenUrls.has(urlKey)) {
+      skippedItems.push({
+        url,
+        model_id: parsed.modelId,
+        model_name: String(item.model_metadata?.name || `Model #${parsed.modelId}`),
+        reason: "duplicate_in_selection",
+        message: "Duplicate selection ignored.",
+      });
+      continue;
+    }
+    seenModelIds.add(modelIdKey);
+    seenUrls.add(urlKey);
+
+    const existingLib = findLibraryDuplicateByModelId(library, parsed.modelId);
+    if (existingLib) {
+      skippedItems.push({
+        url,
+        model_id: parsed.modelId,
+        model_name: String(item.model_metadata?.name || existingLib.name),
+        reason: "already_downloaded",
+        message: `Already in library under ${existingLib.franchise}.`,
+        entry_url: existingLib.url,
+      });
+      continue;
+    }
+
+    const activeJob = findActiveJobForModel(parsed.modelId, url);
+    if (activeJob) {
+      skippedItems.push({
+        url,
+        model_id: parsed.modelId,
+        model_name: String(
+          item.model_metadata?.name || activeJob.model_name || `Model #${parsed.modelId}`
+        ),
+        reason: "already_queued",
+        message: `Already ${activeJob.status} in Download Center.`,
+        job_id: activeJob.job_id,
+      });
+      continue;
+    }
+
+    // Resolve franchise / character metadata via shared recognizer when needed
+    let resolvedAnime = String(item.anime || "").trim();
+    let resolvedType = String(item.franchise_type || "").trim();
+    let resolvedChar = typeof item.character_name === "string" ? item.character_name.trim() : "";
+    let resolvedModelName = String(item.model_metadata?.name || "").trim();
+
+    if (!resolvedAnime || !resolvedChar || !resolvedModelName) {
+      const metaSource =
+        item.model_metadata && typeof item.model_metadata === "object"
+          ? resolveCivitaiMetadataFromModel(item.model_metadata, catalog, { catalogIndex })
+          : await resolveCivitaiMetadata({ url, fetch_remote: true });
+      if (!resolvedModelName) resolvedModelName = String(metaSource.model_name || "");
+      if (!resolvedAnime && metaSource.franchise) resolvedAnime = String(metaSource.franchise);
+      if (!resolvedType && metaSource.franchise_type) {
+        resolvedType = String(metaSource.franchise_type);
+      }
+      if (!resolvedChar && metaSource.character_name) {
+        resolvedChar = String(metaSource.character_name);
+      }
+    }
+
+    if (!resolvedAnime && defaultAnime) {
+      resolvedAnime = defaultAnime;
+      if (!resolvedType && defaultType) resolvedType = defaultType;
+    }
+
+    if (!resolvedAnime) {
+      unresolvedItems.push({
+        url,
+        model_id: parsed.modelId,
+        model_name: resolvedModelName || `Model #${parsed.modelId}`,
+        character_name: resolvedChar,
+        suggested_franchise_type: resolvedType || "Anime / Manga",
+        reason: "Could not automatically identify a franchise/source.",
+      });
+      continue;
+    }
+
+    const canonicalMatch = findFranchise(catalog, resolvedAnime);
+    const finalAnime = canonicalMatch ? canonicalMatch.name : resolvedAnime;
+    const finalType = canonicalMatch ? canonicalMatch.type : resolvedType || "Anime / Manga";
+    const finalChar = resolvedChar || null;
+    const displayModelName = resolvedModelName || finalChar || `Model #${parsed.modelId}`;
+
+    const jobId = DOWNLOAD_JOBS.submit(
+      (progressCallback, downloadControl) =>
+        addCharacter(url, finalAnime, finalType, progressCallback, finalChar, downloadControl),
+      {
+        model_name: displayModelName,
+        civitai_model_id: modelIdKey,
+        source_url: url,
+        franchise: finalAnime,
+        character_name: finalChar,
+      }
+    );
+
+    queuedItems.push({
+      job_id: jobId,
+      url,
+      model_id: parsed.modelId,
+      model_name: displayModelName,
+      franchise: finalAnime,
+      franchise_type: finalType,
+      character_name: finalChar,
+    });
+  }
+
+  return {
+    success: true,
+    queued_count: queuedItems.length,
+    skipped_count: skippedItems.length,
+    unresolved_count: unresolvedItems.length,
+    queued_items: queuedItems,
+    skipped_items: skippedItems,
+    unresolved_items: unresolvedItems,
+  };
+}
+
 
 

@@ -628,8 +628,11 @@ export interface LibraryViewData {
     proxyConfigured: boolean;
     comfyuiDirectory: string;
     downloadDirectory: string;
+    openDetailsAfterDownload: boolean;
     searchPreferences: SearchPreferences;
   };
+  libraryModelIds: string[];
+  libraryCreators: string[];
 }
 
 export function buildLibraryViewData(
@@ -655,6 +658,8 @@ export function buildLibraryViewData(
   let totalCharacters = 0;
   let totalWithWeights = 0;
   let totalManaged = 0;
+  const libraryModelIdSet = new Set<string>();
+  const libraryCreatorsMap = new Map<string, string>();
 
   const franchises = animeList
     .filter((cat) => cat && typeof cat === "object")
@@ -674,6 +679,16 @@ export function buildLibraryViewData(
           totalCharacters++;
           if (summary.hasSafetensors) totalWithWeights++;
           if (storageType !== "external") totalManaged++;
+          if (modelId !== null && modelId !== undefined && String(modelId).trim()) {
+            libraryModelIdSet.add(String(modelId).trim());
+          }
+          if (
+            summary.artist &&
+            !["Unknown", "Unknown Creator", "Local Upload"].includes(summary.artist)
+          ) {
+            const key = summary.artist.toLowerCase();
+            if (!libraryCreatorsMap.has(key)) libraryCreatorsMap.set(key, summary.artist);
+          }
 
           return {
             id: entryId,
@@ -730,8 +745,13 @@ export function buildLibraryViewData(
       proxyConfigured: Boolean(String(settings.proxy_url || "").trim()),
       comfyuiDirectory: String(settings.comfyui_lora_directory || "").trim(),
       downloadDirectory: paths.downloads,
+      openDetailsAfterDownload: Boolean(settings?.download?.open_details_after_download ?? false),
       searchPreferences: normalizeSearchPreferences(settings?.search_preferences),
     },
+    libraryModelIds: Array.from(libraryModelIdSet),
+    libraryCreators: Array.from(libraryCreatorsMap.values()).sort((a, b) =>
+      a.toLowerCase().localeCompare(b.toLowerCase())
+    ),
   };
 }
 
@@ -1202,6 +1222,7 @@ export interface ManageViewData {
     downloadModelFiles: boolean;
     downloadImages: boolean;
     downloadDescriptions: boolean;
+    openDetailsAfterDownload: boolean;
     downloadDirectory: string;
     comfyuiDirectory: string;
     proxyUrl: string;
@@ -1317,6 +1338,7 @@ export function buildManageViewData(
       downloadModelFiles: Boolean(settings?.download?.model_files ?? true),
       downloadImages: Boolean(settings?.download?.images ?? true),
       downloadDescriptions: Boolean(settings?.download?.descriptions ?? true),
+      openDetailsAfterDownload: Boolean(settings?.download?.open_details_after_download ?? false),
       downloadDirectory: paths.downloads,
       comfyuiDirectory: String(settings.comfyui_lora_directory || "").trim(),
       proxyUrl: String(settings.proxy_url || "").trim(),

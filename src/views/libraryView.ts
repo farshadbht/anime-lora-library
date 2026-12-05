@@ -105,6 +105,73 @@ const LIBRARY_STYLES = `
 }
 .region-hint-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 
+.url-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 10px;
+}
+.inline-pref-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.inline-pref-toggle input { width: auto; }
+.autofill-hint {
+  font-size: 12px;
+  color: #cdb3f6;
+}
+.autofill-hint.warning { color: #f0d797; }
+.autofill-hint.error { color: #f6bec5; }
+
+.autocomplete-wrap {
+  position: relative;
+}
+.autocomplete-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 45;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+  padding: 4px;
+}
+.autocomplete-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--text-primary);
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.autocomplete-option:hover,
+.autocomplete-option.is-active {
+  background: var(--accent-iris-dim);
+  color: #f3eaff;
+}
+.autocomplete-option-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .search-section { margin-bottom: 20px; }
 .search-section summary {
   cursor: pointer;
@@ -284,6 +351,76 @@ const LIBRARY_STYLES = `
   gap: 8px;
   flex-wrap: wrap;
 }
+.search-batch-bar {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid rgba(155, 112, 208, 0.35);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.search-batch-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.search-batch-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e8dafc;
+}
+.search-batch-fallback {
+  min-width: 210px;
+  font-size: 12px;
+}
+.search-batch-unresolved,
+.search-batch-progress {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+}
+.search-batch-unresolved {
+  border-color: rgba(199, 156, 73, 0.55);
+}
+.unresolved-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) minmax(170px, 1fr) minmax(130px, 0.8fr) minmax(150px, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.unresolved-row:last-child { border-bottom: 0; }
+@media (max-width: 760px) {
+  .unresolved-row { grid-template-columns: 1fr; }
+}
+.batch-job-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.batch-job-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  font-size: 12px;
+}
 .result-card {
   position: relative;
   aspect-ratio: 3 / 4;
@@ -293,6 +430,36 @@ const LIBRARY_STYLES = `
   border: 1px solid var(--border-hairline);
   background: linear-gradient(145deg, #1b1e29, #101219);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.result-card.is-selected {
+  border-color: #b892ec;
+  box-shadow: 0 0 0 2px rgba(155, 112, 208, 0.45), 0 12px 26px rgba(0, 0, 0, 0.52);
+}
+.result-select-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(14, 15, 24, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: #f3f5fa;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+.result-card.is-selected .result-select-pill {
+  background: rgba(124, 79, 191, 0.92);
+  border-color: rgba(223, 201, 255, 0.78);
+  color: #ffffff;
+}
+.result-select-pill input[type="checkbox"] {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  accent-color: #b892ec;
+  cursor: pointer;
 }
 .result-bg-img {
   position: absolute;
@@ -773,6 +940,13 @@ export function renderLibraryView(data: LibraryViewData): string {
           <button type="submit" class="btn btn-primary" id="url-submit-btn" style="width:100%;">Add from Civitai</button>
         </div>
       </div>
+      <div class="url-subbar">
+        <label class="inline-pref-toggle">
+          <input type="checkbox" id="url-open-details-pref" ${settings.openDetailsAfterDownload ? "checked" : ""}>
+          <span>Open LoRA details page automatically after download</span>
+        </label>
+        <span id="url-autofill-hint" class="autofill-hint" role="status"></span>
+      </div>
     </form>
     <div id="url-job-box" class="job-progress-box" hidden>
       <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
@@ -783,7 +957,8 @@ export function renderLibraryView(data: LibraryViewData): string {
       <div class="progress-track"><div id="url-job-fill" class="progress-fill"></div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
         <span id="url-job-metrics" class="small-meta tabular-nums"></span>
-        <div style="display:flex;gap:6px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <a class="btn btn-sm btn-primary" id="url-job-open-link" href="#" hidden>Open LoRA Page</a>
           <button type="button" class="btn btn-sm" id="url-pause-btn" hidden>Pause</button>
           <button type="button" class="btn btn-sm" id="url-resume-btn" hidden>Resume</button>
           <button type="button" class="btn btn-sm btn-danger" id="url-cancel-btn" hidden>Cancel</button>
@@ -913,9 +1088,20 @@ export function renderLibraryView(data: LibraryViewData): string {
       </div>
     </div>
     <div class="search-filters">
-      <div>
+      <div class="autocomplete-wrap">
         <label class="field-label" for="search-creator">Creator Username</label>
-        <input type="text" id="search-creator" placeholder="Optional">
+        <input
+          type="text"
+          id="search-creator"
+          placeholder="Optional (type for suggestions)"
+          autocomplete="off"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="search-creator-listbox"
+          aria-haspopup="listbox"
+        >
+        <div id="search-creator-listbox" class="autocomplete-menu" role="listbox" hidden></div>
       </div>
       <div>
         <label class="field-label" for="search-tag">Tag</label>
@@ -944,6 +1130,19 @@ export function renderLibraryView(data: LibraryViewData): string {
   </form>
   <div id="search-ml-feedback" class="ml-feedback" hidden></div>
   <div id="search-status" class="status-banner" style="margin-top:12px;"></div>
+  <div id="search-batch-bar" class="search-batch-bar" hidden>
+    <div class="search-batch-group">
+      <span id="search-selected-count" class="search-batch-count tabular-nums">0 selected</span>
+      <button type="button" class="btn btn-sm" id="search-select-page-btn">Select All (Page)</button>
+      <button type="button" class="btn btn-sm" id="search-clear-sel-btn" disabled>Clear Selection</button>
+    </div>
+    <div class="search-batch-group">
+      <input type="text" id="search-batch-fallback-anime" class="search-batch-fallback" list="franchise-catalog-list" placeholder="Fallback franchise (if needed)">
+      <button type="button" class="btn btn-sm btn-primary" id="search-download-selected-btn" disabled>Download Selected</button>
+    </div>
+  </div>
+  <div id="search-batch-unresolved" class="search-batch-unresolved" hidden></div>
+  <div id="search-batch-progress" class="search-batch-progress" hidden></div>
   <div id="search-categories" class="search-categories" hidden></div>
   <div id="search-results" class="search-results"></div>
   <div id="search-pagination" class="search-pagination" hidden>
@@ -987,6 +1186,9 @@ export function renderLibraryView(data: LibraryViewData): string {
   const extraScripts = `<script>
 const LIBRARY_SETTINGS = ${safeJsonForHtml(settings)};
 const FRANCHISE_CATALOG = ${safeJsonForHtml(franchiseCatalog)};
+const LIBRARY_MODEL_IDS = new Set(${safeJsonForHtml(data.libraryModelIds)}.map(String));
+const KNOWN_CREATORS = new Set(${safeJsonForHtml(data.libraryCreators)}.map(String));
+const FRANCHISE_TYPE_LIST = ${safeJsonForHtml(FRANCHISE_TYPES)};
 const $ = id => document.getElementById(id);
 
 function setBanner(id, message, tone = '') {
@@ -994,6 +1196,19 @@ function setBanner(id, message, tone = '') {
   if (!el) return;
   el.textContent = message || '';
   el.className = 'status-banner' + (tone ? ' ' + tone : '');
+}
+
+function setBannerWithOpenLink(id, message, linkHref, linkLabel, tone = 'success') {
+  const el = $(id);
+  if (!el) return;
+  el.className = 'status-banner' + (tone ? ' ' + tone : '');
+  const textNode = document.createTextNode(message + ' ');
+  const a = document.createElement('a');
+  a.className = 'btn btn-sm btn-primary';
+  a.href = linkHref;
+  a.textContent = linkLabel || 'Open LoRA Page';
+  a.style.marginLeft = '8px';
+  el.replaceChildren(textNode, a);
 }
 
 function isRegionBlockedMessage(msg) {
@@ -1007,6 +1222,26 @@ function switchWorkbenchTab(tabName) {
   });
   document.querySelectorAll('.tab-panel').forEach(panel => {
     panel.hidden = panel.id !== 'tab-' + tabName;
+  });
+}
+
+// Post-download navigation preference (default: false -> keep user in Search)
+let openDetailsAfterDownload = Boolean(LIBRARY_SETTINGS.openDetailsAfterDownload);
+const urlOpenPrefCb = $('url-open-details-pref');
+if (urlOpenPrefCb) {
+  urlOpenPrefCb.checked = openDetailsAfterDownload;
+  urlOpenPrefCb.addEventListener('change', async () => {
+    const nextVal = Boolean(urlOpenPrefCb.checked);
+    openDetailsAfterDownload = nextVal;
+    try {
+      await fetch('/download-preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ open_details_after_download: nextVal })
+      });
+    } catch {
+      // non-fatal preference sync error
+    }
   });
 }
 
@@ -1025,6 +1260,149 @@ function syncFranchiseType(inputId, selectId) {
 syncFranchiseType('url-anime', 'url-type');
 syncFranchiseType('upload-anime', 'upload-type');
 syncFranchiseType('json-anime', 'json-type');
+
+// URL Download tab auto-population using shared Civitai metadata recognizer
+let isApplyingAutoMeta = false;
+let lastResolvedUrlKey = '';
+let urlResolveTimer = null;
+let urlResolveSeq = 0;
+const urlFieldAuto = { anime: false, type: false, char: false };
+
+function setAutofillHint(text, tone = '') {
+  const el = $('url-autofill-hint');
+  if (!el) return;
+  el.textContent = text || '';
+  el.className = 'autofill-hint' + (tone ? ' ' + tone : '');
+}
+
+$('url-anime')?.addEventListener('input', () => {
+  if (!isApplyingAutoMeta) urlFieldAuto.anime = false;
+});
+$('url-type')?.addEventListener('change', () => {
+  if (!isApplyingAutoMeta) urlFieldAuto.type = false;
+});
+$('url-char')?.addEventListener('input', () => {
+  if (!isApplyingAutoMeta) urlFieldAuto.char = false;
+});
+
+function extractCivitaiUrlKey(raw) {
+  const m = String(raw || '').trim().match(/^https:\\/\\/(?:www\\.)?civitai\\.(?:com|red)\\/models\\/(\\d+)(?:[^#\\s]*)/i);
+  if (!m) return '';
+  try {
+    const u = new URL(String(raw).trim());
+    return m[1] + ':' + (u.searchParams.get('modelVersionId') || '');
+  } catch {
+    return m[1];
+  }
+}
+
+async function autoPopulateUrlMetadata(rawUrl, preloadedModel = null) {
+  const url = String(rawUrl || '').trim();
+  const urlKey = extractCivitaiUrlKey(url);
+  if (!urlKey) {
+    lastResolvedUrlKey = '';
+    setAutofillHint('');
+    return;
+  }
+  if (!preloadedModel && urlKey === lastResolvedUrlKey) return;
+
+  const isNewUrl = urlKey !== lastResolvedUrlKey;
+  lastResolvedUrlKey = urlKey;
+  const seq = ++urlResolveSeq;
+
+  setAutofillHint(preloadedModel ? 'Detecting metadata...' : 'Recognizing Civitai model metadata...');
+  try {
+    const res = await fetch('/resolve-civitai-metadata', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url,
+        model: preloadedModel || undefined,
+        fetch_remote: !preloadedModel
+      })
+    });
+    const data = await res.json();
+    if (seq !== urlResolveSeq) return;
+    if (!res.ok || !data.success) throw new Error(data.error || 'Could not inspect URL metadata.');
+
+    if (data.creator) KNOWN_CREATORS.add(String(data.creator));
+
+    isApplyingAutoMeta = true;
+    try {
+      const animeEl = $('url-anime');
+      const typeEl = $('url-type');
+      const charEl = $('url-char');
+
+      const canOverwriteAnime = !animeEl.value.trim() || (isNewUrl && urlFieldAuto.anime);
+      const canOverwriteType = isNewUrl && (urlFieldAuto.type || urlFieldAuto.anime || canOverwriteAnime);
+      const canOverwriteChar = !charEl.value.trim() || (isNewUrl && urlFieldAuto.char);
+
+      if (canOverwriteAnime) {
+        if (data.franchise) {
+          animeEl.value = data.franchise;
+          urlFieldAuto.anime = true;
+        } else if (isNewUrl && urlFieldAuto.anime) {
+          animeEl.value = '';
+          urlFieldAuto.anime = false;
+        }
+      }
+
+      if (canOverwriteType && data.franchise_type) {
+        if ([...typeEl.options].some(o => o.value === data.franchise_type)) {
+          typeEl.value = data.franchise_type;
+          urlFieldAuto.type = true;
+        }
+      }
+
+      if (canOverwriteChar) {
+        if (data.character_name) {
+          charEl.value = data.character_name;
+          urlFieldAuto.char = true;
+        } else if (isNewUrl && urlFieldAuto.char) {
+          charEl.value = '';
+          urlFieldAuto.char = false;
+        }
+      }
+    } finally {
+      isApplyingAutoMeta = false;
+    }
+
+    if (data.already_in_library) {
+      LIBRARY_MODEL_IDS.add(String(data.model_id || ''));
+      setAutofillHint('Already in library under ' + data.already_in_library.franchise + '.', 'warning');
+    } else if (data.already_queued_job) {
+      setAutofillHint('Already queued/active in Download Center.', 'warning');
+    } else if (data.franchise || data.character_name) {
+      const summary = [
+        data.character_name || data.model_name,
+        data.franchise ? data.franchise + ' (' + data.franchise_type + ')' : null
+      ].filter(Boolean).join(' · ');
+      setAutofillHint('Auto-filled: ' + summary);
+    } else if (data.warning) {
+      setAutofillHint('Could not auto-fetch Civitai metadata; enter franchise manually.', 'warning');
+    } else {
+      setAutofillHint('Model recognized; enter franchise/source if needed.');
+    }
+  } catch (err) {
+    if (seq === urlResolveSeq) {
+      setAutofillHint(err.message || 'Metadata lookup unavailable; fields remain editable.', 'warning');
+    }
+  }
+}
+
+$('url-input')?.addEventListener('input', () => {
+  clearTimeout(urlResolveTimer);
+  const val = $('url-input').value.trim();
+  urlResolveTimer = setTimeout(() => autoPopulateUrlMetadata(val), 320);
+});
+$('url-input')?.addEventListener('change', () => {
+  clearTimeout(urlResolveTimer);
+  autoPopulateUrlMetadata($('url-input').value.trim());
+});
+$('url-input')?.addEventListener('paste', () => {
+  clearTimeout(urlResolveTimer);
+  urlResolveTimer = setTimeout(() => autoPopulateUrlMetadata($('url-input').value.trim()), 40);
+});
 
 // Tab 1: Civitai URL Download Job
 let activeUrlJobId = null;
@@ -1050,6 +1428,15 @@ async function pollUrlJob() {
     $('url-job-title').textContent = job.model_name || 'Civitai Import';
     $('url-job-badge').textContent = String(job.status || '').replaceAll('_', ' ');
     $('url-job-msg').textContent = job.error || job.message || '';
+    const openLink = $('url-job-open-link');
+    if (openLink) {
+      if (job.result?.url) {
+        openLink.href = job.result.url;
+        openLink.hidden = false;
+      } else {
+        openLink.hidden = true;
+      }
+    }
     const pct = job.asset_progress_percent ?? job.progress_percent;
     const fill = $('url-job-fill');
     if (pct == null && ['queued', 'running'].includes(job.status)) {
@@ -1076,8 +1463,30 @@ async function pollUrlJob() {
     $('url-submit-btn').disabled = false;
     if (job.status === 'completed' || job.status === 'completed_with_errors') {
       const targetUrl = job.result?.url || '/downloads/index.html';
-      setBanner('global-status', 'Added "' + (job.result?.model || 'LoRA') + '" to ' + (job.result?.anime || 'library') + '. Reloading...', 'success');
-      setTimeout(() => { window.location.href = targetUrl; }, 650);
+      if (job.civitai_model_id) {
+        LIBRARY_MODEL_IDS.add(String(job.civitai_model_id));
+        if (typeof searchItemsCache !== 'undefined' && Array.isArray(searchItemsCache) && searchItemsCache.length) {
+          for (const it of searchItemsCache) {
+            if (String(it.id) === String(job.civitai_model_id)) {
+              it.inLibrary = true;
+            }
+          }
+          renderSearchResults();
+        }
+      }
+      const shouldAutoOpen = Boolean($('url-open-details-pref')?.checked ?? openDetailsAfterDownload);
+      if (shouldAutoOpen) {
+        setBanner('global-status', 'Added "' + (job.result?.model || 'LoRA') + '" to ' + (job.result?.anime || 'library') + '. Opening page...', 'success');
+        setTimeout(() => { window.location.href = targetUrl; }, 650);
+      } else {
+        setBannerWithOpenLink(
+          'global-status',
+          'Added "' + (job.result?.model || 'LoRA') + '" to ' + (job.result?.anime || 'library') + '.',
+          targetUrl,
+          'Open LoRA Page',
+          'success'
+        );
+      }
     } else if (job.status === 'failed') {
       if (isRegionBlockedMessage(job.error)) {
         $('url-region-hint').hidden = false;
@@ -1093,6 +1502,8 @@ async function pollUrlJob() {
 $('url-add-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   $('url-region-hint').hidden = true;
+  const openLink = $('url-job-open-link');
+  if (openLink) openLink.hidden = true;
   setBanner('global-status', '');
   const url = $('url-input').value.trim();
   const anime = $('url-anime').value.trim();
@@ -1262,6 +1673,43 @@ let activeCategoryBase = 'ALL';
 let activeCategoryType = 'ALL';
 let activeCategoryTag = 'ALL';
 let currentSearchPage = 1;
+let currentPageSearchItems = [];
+const selectedSearchModels = new Map();
+const trackedBatchJobs = new Map();
+let batchPollTimer = null;
+
+function getSearchItemKey(item) {
+  if (!item) return '';
+  if (item.id !== undefined && item.id !== null && String(item.id).trim() !== '') {
+    return String(item.id).trim();
+  }
+  return String(item.url || '').trim();
+}
+
+function updateSearchBatchBar() {
+  const bar = $('search-batch-bar');
+  if (!bar) return;
+  const totalSelected = selectedSearchModels.size;
+  const onPageCount = currentPageSearchItems.filter(it => selectedSearchModels.has(getSearchItemKey(it))).length;
+  bar.hidden = searchItemsCache.length === 0 && totalSelected === 0;
+  const countEl = $('search-selected-count');
+  if (countEl) {
+    countEl.textContent = totalSelected + ' selected' + (onPageCount > 0 ? ' (' + onPageCount + ' on page)' : '');
+  }
+  const clearBtn = $('search-clear-sel-btn');
+  if (clearBtn) clearBtn.disabled = totalSelected === 0;
+  const dlBtn = $('search-download-selected-btn');
+  if (dlBtn) {
+    dlBtn.disabled = totalSelected === 0;
+    dlBtn.textContent = totalSelected > 0 ? 'Download Selected (' + totalSelected + ')' : 'Download Selected';
+  }
+  const pageBtn = $('search-select-page-btn');
+  if (pageBtn) {
+    pageBtn.disabled = currentPageSearchItems.length === 0;
+    const allPageSelected = currentPageSearchItems.length > 0 && onPageCount === currentPageSearchItems.length;
+    pageBtn.textContent = allPageSelected ? 'Deselect Page' : 'Select All (Page)';
+  }
+}
 
 function readSelectedLanguageMap() {
   return {
@@ -1703,10 +2151,19 @@ function renderSearchResults() {
 
   const startIdx = (currentSearchPage - 1) * SEARCH_PAGE_SIZE;
   const pageItems = sortedPool.slice(startIdx, startIdx + SEARCH_PAGE_SIZE);
+  currentPageSearchItems = pageItems;
 
   container.replaceChildren(...pageItems.map(item => {
+    const itemKey = getSearchItemKey(item);
+    const isSelected = selectedSearchModels.has(itemKey);
+    const isOwned = Boolean(item.inLibrary) || (itemKey && LIBRARY_MODEL_IDS.has(itemKey));
+    if (item.creator && !['Unknown', 'Unknown Creator'].includes(item.creator)) {
+      KNOWN_CREATORS.add(String(item.creator));
+    }
+
     const card = document.createElement('article');
-    card.className = 'result-card';
+    card.className = 'result-card' + (isSelected ? ' is-selected' : '');
+    card.dataset.modelKey = itemKey;
 
     if (item.preview) {
       const img = document.createElement('img');
@@ -1741,10 +2198,40 @@ function renderSearchResults() {
 
     const topBadges = document.createElement('div');
     topBadges.className = 'result-top-badges';
+
+    const selectPill = document.createElement('label');
+    selectPill.className = 'result-select-pill';
+    selectPill.title = 'Select for batch download';
+    const selectCb = document.createElement('input');
+    selectCb.type = 'checkbox';
+    selectCb.className = 'result-select-cb';
+    selectCb.checked = isSelected;
+    selectCb.setAttribute('aria-label', 'Select ' + (item.name || 'model') + ' for batch download');
+    selectCb.addEventListener('change', () => {
+      if (selectCb.checked) {
+        selectedSearchModels.set(itemKey, item);
+        card.classList.add('is-selected');
+      } else {
+        selectedSearchModels.delete(itemKey);
+        card.classList.remove('is-selected');
+      }
+      updateSearchBatchBar();
+    });
+    const selectTxt = document.createElement('span');
+    selectTxt.textContent = 'Select';
+    selectPill.append(selectCb, selectTxt);
+    topBadges.appendChild(selectPill);
+
     const typeChip = document.createElement('span');
     typeChip.className = 'result-chip';
     typeChip.textContent = [item.type, item.baseModel].filter(Boolean).join(' · ');
     topBadges.appendChild(typeChip);
+    if (isOwned) {
+      const ownedChip = document.createElement('span');
+      ownedChip.className = 'result-chip match';
+      ownedChip.textContent = 'In Library';
+      topBadges.appendChild(ownedChip);
+    }
     if (Array.isArray(item.matchedLanguages) && item.matchedLanguages.length > 0) {
       const langChip = document.createElement('span');
       langChip.className = 'result-chip lang';
@@ -1779,7 +2266,7 @@ function renderSearchResults() {
 
     const meta = document.createElement('div');
     meta.className = 'result-meta';
-    meta.textContent = 'by ' + (item.creator || 'Unknown');
+    meta.textContent = 'by ' + (item.creator || 'Unknown') + (item.recognizedFranchise ? ' · ' + item.recognizedFranchise : '');
 
     const stats = document.createElement('div');
     stats.className = 'result-stats tabular-nums';
@@ -1799,7 +2286,7 @@ function renderSearchResults() {
     useBtn.onclick = () => {
       $('url-input').value = item.url;
       switchWorkbenchTab('url');
-      $('url-anime').focus();
+      autoPopulateUrlMetadata(item.url, item);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -1816,6 +2303,8 @@ function renderSearchResults() {
     card.appendChild(overlay);
     return card;
   }));
+
+  updateSearchBatchBar();
 
   const pag = $('search-pagination');
   if (searchItemsCache.length === 0) {
@@ -1921,8 +2410,21 @@ async function runCivitaiSearch(append = false) {
   }
 }
 
-$('search-form').addEventListener('submit', (ev) => {
+$('search-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
+  if (selectedSearchModels.size > 0) {
+    const ok = await window.appConfirm(
+      'Clear Selected Models & Run New Search?',
+      'You have ' + selectedSearchModels.size + ' model(s) selected across search results. Starting a new search will clear your current selection. Continue?',
+      'Clear & Search',
+      false
+    );
+    if (!ok) return;
+    selectedSearchModels.clear();
+    updateSearchBatchBar();
+    const unresBox = $('search-batch-unresolved');
+    if (unresBox) { unresBox.hidden = true; unresBox.replaceChildren(); }
+  }
   runCivitaiSearch(false);
 });
 $('search-more-btn').addEventListener('click', () => runCivitaiSearch(true));
@@ -1942,6 +2444,489 @@ $('search-next-btn').addEventListener('click', () => {
   renderSearchResults();
   $('search-categories').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 });
+
+// Batch multi-selection controls & background progress inside Search Civitai Models
+$('search-select-page-btn')?.addEventListener('click', () => {
+  if (!currentPageSearchItems.length) return;
+  const allOnPageSelected = currentPageSearchItems.every(it => selectedSearchModels.has(getSearchItemKey(it)));
+  for (const it of currentPageSearchItems) {
+    const k = getSearchItemKey(it);
+    if (!k) continue;
+    if (allOnPageSelected) selectedSearchModels.delete(k);
+    else selectedSearchModels.set(k, it);
+  }
+  renderSearchResults();
+});
+
+$('search-clear-sel-btn')?.addEventListener('click', () => {
+  selectedSearchModels.clear();
+  const unresBox = $('search-batch-unresolved');
+  if (unresBox) { unresBox.hidden = true; unresBox.replaceChildren(); }
+  renderSearchResults();
+});
+
+function renderSearchBatchProgress() {
+  const box = $('search-batch-progress');
+  if (!box) return;
+  const entries = [...trackedBatchJobs.values()];
+  if (!entries.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  let queued = 0, running = 0, completed = 0, failed = 0;
+  for (const item of entries) {
+    const st = item.status || 'queued';
+    if (st === 'completed' || st === 'completed_with_errors') completed++;
+    else if (st === 'failed' || st === 'cancelled') failed++;
+    else if (st === 'running' || st === 'cancelling') running++;
+    else queued++;
+  }
+
+  const header = document.createElement('div');
+  header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;';
+  const titleEl = document.createElement('strong');
+  titleEl.textContent = 'Batch Download Queue · ' + completed + '/' + entries.length + ' completed' +
+    (running ? ' · ' + running + ' downloading' : '') +
+    (queued ? ' · ' + queued + ' queued' : '') +
+    (failed ? ' · ' + failed + ' failed' : '');
+  const dcLink = document.createElement('a');
+  dcLink.className = 'btn btn-sm';
+  dcLink.href = '/downloads';
+  dcLink.textContent = 'Open Download Center';
+  header.append(titleEl, dcLink);
+
+  const list = document.createElement('div');
+  list.className = 'batch-job-list';
+  for (const entry of entries) {
+    const row = document.createElement('div');
+    row.className = 'batch-job-row';
+
+    const left = document.createElement('div');
+    const nameSpan = document.createElement('strong');
+    nameSpan.textContent = entry.model_name || 'LoRA Download';
+    const metaSpan = document.createElement('span');
+    metaSpan.className = 'small-meta';
+    metaSpan.style.marginLeft = '8px';
+    const pctText = typeof entry.progress_percent === 'number' && entry.status === 'running'
+      ? ' (' + Math.round(entry.progress_percent) + '%)'
+      : '';
+    metaSpan.textContent = [entry.franchise, String(entry.status || 'queued').replaceAll('_', ' ') + pctText, entry.error].filter(Boolean).join(' · ');
+    left.append(nameSpan, metaSpan);
+
+    const right = document.createElement('div');
+    if (entry.result_url) {
+      const openA = document.createElement('a');
+      openA.className = 'btn btn-sm btn-primary';
+      openA.href = entry.result_url;
+      openA.textContent = 'Open LoRA Page';
+      right.appendChild(openA);
+    }
+    row.append(left, right);
+    list.appendChild(row);
+  }
+
+  box.replaceChildren(header, list);
+}
+
+async function pollBatchJobs() {
+  const activeIds = [...trackedBatchJobs.entries()]
+    .filter(([, v]) => ['queued', 'running', 'paused', 'cancelling'].includes(v.status))
+    .map(([k]) => k);
+  if (!activeIds.length) {
+    batchPollTimer = null;
+    renderSearchBatchProgress();
+    return;
+  }
+  await Promise.all(activeIds.map(async jobId => {
+    try {
+      const res = await fetch('/download-status?job_id=' + encodeURIComponent(jobId), { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok || !data.job) return;
+      const job = data.job;
+      const cur = trackedBatchJobs.get(jobId);
+      if (!cur) return;
+      cur.status = job.status;
+      cur.progress_percent = job.asset_progress_percent ?? job.progress_percent;
+      cur.error = job.error || null;
+      if (job.result?.url) cur.result_url = job.result.url;
+      if ((job.status === 'completed' || job.status === 'completed_with_errors') && cur.model_id) {
+        LIBRARY_MODEL_IDS.add(String(cur.model_id));
+        for (const it of searchItemsCache) {
+          if (String(it.id) === String(cur.model_id)) it.inLibrary = true;
+        }
+      }
+    } catch {
+      // ignore transient poll errors
+    }
+  }));
+  renderSearchBatchProgress();
+  const stillActive = [...trackedBatchJobs.values()].some(v => ['queued', 'running', 'paused', 'cancelling'].includes(v.status));
+  if (stillActive) {
+    batchPollTimer = setTimeout(pollBatchJobs, 1100);
+  } else {
+    batchPollTimer = null;
+    renderSearchResults();
+  }
+}
+
+function showUnresolvedBatchItems(unresolvedItems) {
+  const box = $('search-batch-unresolved');
+  if (!box) return;
+  if (!Array.isArray(unresolvedItems) || !unresolvedItems.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  const heading = document.createElement('div');
+  heading.style.marginBottom = '8px';
+  heading.innerHTML = '<strong>Franchise Needed for ' + unresolvedItems.length + ' Unrecognized Model(s)</strong> <span class="small-meta">Enter a franchise below to finish queueing them (recognized items were queued already).</span>';
+
+  const rowsWrap = document.createElement('div');
+  const rowRefs = [];
+  for (const u of unresolvedItems) {
+    const row = document.createElement('div');
+    row.className = 'unresolved-row';
+
+    const titleEl = document.createElement('div');
+    const strong = document.createElement('strong');
+    strong.textContent = u.model_name || u.url;
+    titleEl.appendChild(strong);
+
+    const fInput = document.createElement('input');
+    fInput.type = 'text';
+    fInput.setAttribute('list', 'franchise-catalog-list');
+    fInput.placeholder = 'Franchise / Source (required)';
+
+    const tSelect = document.createElement('select');
+    for (const ft of FRANCHISE_TYPE_LIST) {
+      const opt = document.createElement('option');
+      opt.value = ft;
+      opt.textContent = ft;
+      tSelect.appendChild(opt);
+    }
+    if (u.suggested_franchise_type) tSelect.value = u.suggested_franchise_type;
+
+    fInput.addEventListener('input', () => {
+      const v = fInput.value.trim().toLowerCase();
+      const m = FRANCHISE_CATALOG.find(item => item.name.toLowerCase() === v || (item.aliases || []).some(a => a.toLowerCase() === v));
+      if (m) tSelect.value = m.type;
+    });
+
+    const cInput = document.createElement('input');
+    cInput.type = 'text';
+    cInput.value = u.character_name || '';
+    cInput.placeholder = 'Character name (optional)';
+
+    row.append(titleEl, fInput, tSelect, cInput);
+    rowsWrap.appendChild(row);
+    rowRefs.push({ item: u, fInput, tSelect, cInput });
+  }
+
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;';
+  const queueBtn = document.createElement('button');
+  queueBtn.type = 'button';
+  queueBtn.className = 'btn btn-sm btn-primary';
+  queueBtn.textContent = 'Queue Unresolved Items';
+  queueBtn.onclick = async () => {
+    const payloadItems = [];
+    for (const r of rowRefs) {
+      const anime = r.fInput.value.trim();
+      if (!anime) {
+        setBanner('search-status', 'Enter a franchise/source for "' + r.item.model_name + '".', 'error');
+        r.fInput.focus();
+        return;
+      }
+      const existing = selectedSearchModels.get(String(r.item.model_id || r.item.url));
+      payloadItems.push({
+        url: r.item.url,
+        anime,
+        franchise_type: r.tSelect.value,
+        character_name: r.cInput.value.trim() || null,
+        model_metadata: existing || undefined
+      });
+    }
+    queueBtn.disabled = true;
+    await submitSearchBatchRequest(payloadItems);
+    queueBtn.disabled = false;
+  };
+  const dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.className = 'btn btn-sm';
+  dismissBtn.textContent = 'Dismiss';
+  dismissBtn.onclick = () => {
+    box.hidden = true;
+    box.replaceChildren();
+  };
+  actions.append(queueBtn, dismissBtn);
+  box.replaceChildren(heading, rowsWrap, actions);
+}
+
+async function submitSearchBatchRequest(payloadItems, defaultAnime = '') {
+  const btn = $('search-download-selected-btn');
+  if (btn) btn.disabled = true;
+  setBanner('search-status', 'Recognizing metadata and queueing ' + payloadItems.length + ' selected model(s)...');
+  try {
+    const res = await fetch('/start-batch-download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: payloadItems,
+        default_anime: defaultAnime || null
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Batch download submission failed.');
+
+    for (const q of data.queued_items || []) {
+      const k = String(q.model_id || q.url);
+      selectedSearchModels.delete(k);
+      trackedBatchJobs.set(q.job_id, {
+        job_id: q.job_id,
+        model_id: q.model_id,
+        model_name: q.model_name,
+        franchise: q.franchise,
+        status: 'queued',
+        progress_percent: 0,
+        result_url: null,
+        error: null
+      });
+    }
+    for (const s of data.skipped_items || []) {
+      const k = String(s.model_id || s.url);
+      selectedSearchModels.delete(k);
+      if (s.reason === 'already_downloaded' && s.model_id) {
+        LIBRARY_MODEL_IDS.add(String(s.model_id));
+      }
+    }
+
+    showUnresolvedBatchItems(data.unresolved_items || []);
+    renderSearchResults();
+    renderSearchBatchProgress();
+    if ((data.queued_count || 0) > 0) {
+      clearTimeout(batchPollTimer);
+      pollBatchJobs();
+    }
+
+    const parts = [];
+    if (data.queued_count > 0) parts.push('Queued ' + data.queued_count + ' download(s)');
+    if (data.skipped_count > 0) {
+      const dupLib = (data.skipped_items || []).filter(s => s.reason === 'already_downloaded').length;
+      const dupQueue = (data.skipped_items || []).filter(s => s.reason === 'already_queued').length;
+      const skipDetails = [];
+      if (dupLib) skipDetails.push(dupLib + ' already in library');
+      if (dupQueue) skipDetails.push(dupQueue + ' already queued/active');
+      const otherSkip = data.skipped_count - dupLib - dupQueue;
+      if (otherSkip > 0) skipDetails.push(otherSkip + ' invalid/duplicate');
+      parts.push('Skipped ' + data.skipped_count + ' (' + skipDetails.join(', ') + ')');
+    }
+    if (data.unresolved_count > 0) {
+      parts.push(data.unresolved_count + ' need a franchise assignment below');
+    }
+    setBanner(
+      'search-status',
+      parts.join(' · ') || 'No new downloads queued.',
+      data.unresolved_count > 0 ? 'warning' : (data.queued_count > 0 ? 'success' : 'warning')
+    );
+  } catch (err) {
+    setBanner('search-status', err.message, 'error');
+  } finally {
+    updateSearchBatchBar();
+  }
+}
+
+$('search-download-selected-btn')?.addEventListener('click', async () => {
+  const chosen = [...selectedSearchModels.values()];
+  if (!chosen.length) return;
+  const fallbackAnime = $('search-batch-fallback-anime')?.value.trim() || '';
+  const payloadItems = chosen.map(it => ({
+    url: it.url,
+    anime: it.recognizedFranchise || null,
+    franchise_type: it.recognizedFranchiseType || null,
+    character_name: it.recognizedCharacterName || null,
+    model_metadata: {
+      id: it.id,
+      name: it.name,
+      type: it.type,
+      creator: { username: it.creator },
+      baseModel: it.baseModel,
+      tags: it.tags,
+      trainedWords: it.trainedWords
+    }
+  }));
+  await submitSearchBatchRequest(payloadItems, fallbackAnime);
+});
+
+// Creator Username Autocomplete (#search-creator)
+(function setupCreatorAutocomplete() {
+  const input = $('search-creator');
+  const menu = $('search-creator-listbox');
+  if (!input || !menu) return;
+
+  let currentOptions = [];
+  let activeIndex = -1;
+  let fetchTimer = null;
+  let activeController = null;
+
+  function closeMenu() {
+    menu.hidden = true;
+    menu.replaceChildren();
+    currentOptions = [];
+    activeIndex = -1;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+
+  function highlightOption(idx) {
+    const btns = [...menu.querySelectorAll('.autocomplete-option')];
+    if (!btns.length) { activeIndex = -1; return; }
+    activeIndex = ((idx % btns.length) + btns.length) % btns.length;
+    btns.forEach((b, i) => {
+      const active = i === activeIndex;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+      if (active) {
+        input.setAttribute('aria-activedescendant', b.id);
+        b.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+
+  function chooseCreator(username) {
+    input.value = username;
+    closeMenu();
+  }
+
+  function buildLocalSuggestions(query) {
+    const qLower = String(query || '').trim().toLowerCase();
+    const map = new Map();
+    for (const it of searchItemsCache) {
+      if (it && it.creator && !['Unknown', 'Unknown Creator'].includes(it.creator)) {
+        const k = String(it.creator).toLowerCase();
+        if (!map.has(k)) map.set(k, { username: String(it.creator), source: 'Search results' });
+      }
+    }
+    for (const c of KNOWN_CREATORS) {
+      const k = String(c).toLowerCase();
+      if (!map.has(k)) map.set(k, { username: String(c), source: 'Library' });
+    }
+    return [...map.values()]
+      .filter(s => !qLower || s.username.toLowerCase().includes(qLower))
+      .sort((a, b) => {
+        const aPre = qLower && a.username.toLowerCase().startsWith(qLower) ? 1 : 0;
+        const bPre = qLower && b.username.toLowerCase().startsWith(qLower) ? 1 : 0;
+        if (aPre !== bPre) return bPre - aPre;
+        return a.username.toLowerCase().localeCompare(b.username.toLowerCase());
+      })
+      .slice(0, 12);
+  }
+
+  function renderOptions(list) {
+    currentOptions = list;
+    activeIndex = -1;
+    input.removeAttribute('aria-activedescendant');
+    if (!list.length) {
+      closeMenu();
+      return;
+    }
+    const nodes = list.map((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'autocomplete-option';
+      btn.id = 'creator-opt-' + idx;
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', 'false');
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = opt.username;
+      const metaSpan = document.createElement('span');
+      metaSpan.className = 'autocomplete-option-meta';
+      metaSpan.textContent = opt.modelCount != null ? opt.source + ' · ' + opt.modelCount + ' models' : (opt.source || '');
+
+      btn.append(nameSpan, metaSpan);
+      btn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        chooseCreator(opt.username);
+      });
+      return btn;
+    });
+    menu.replaceChildren(...nodes);
+    menu.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+
+  async function refreshSuggestions() {
+    const q = input.value.trim();
+    const localList = buildLocalSuggestions(q);
+    renderOptions(localList);
+
+    if (activeController) activeController.abort();
+    activeController = new AbortController();
+    const signal = activeController.signal;
+
+    try {
+      const res = await fetch('/creator-suggestions?q=' + encodeURIComponent(q) + '&limit=12', {
+        cache: 'no-store',
+        signal
+      });
+      const data = await res.json();
+      if (signal.aborted || document.activeElement !== input) return;
+      if (res.ok && data.success && Array.isArray(data.suggestions)) {
+        const merged = new Map();
+        for (const l of localList) merged.set(l.username.toLowerCase(), l);
+        for (const r of data.suggestions) {
+          const key = String(r.username || '').toLowerCase();
+          if (key && !merged.has(key)) merged.set(key, r);
+          else if (key && r.modelCount != null && merged.get(key)) merged.get(key).modelCount = r.modelCount;
+        }
+        renderOptions([...merged.values()].slice(0, 12));
+      }
+    } catch {
+      // keep local suggestions on abort/network error
+    }
+  }
+
+  input.addEventListener('focus', () => {
+    refreshSuggestions();
+  });
+  input.addEventListener('input', () => {
+    clearTimeout(fetchTimer);
+    renderOptions(buildLocalSuggestions(input.value.trim()));
+    fetchTimer = setTimeout(refreshSuggestions, 220);
+  });
+  input.addEventListener('keydown', (ev) => {
+    if (menu.hidden || !currentOptions.length) {
+      if (ev.key === 'ArrowDown') {
+        refreshSuggestions();
+      }
+      return;
+    }
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      highlightOption(activeIndex < 0 ? 0 : activeIndex + 1);
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      highlightOption(activeIndex <= 0 ? currentOptions.length - 1 : activeIndex - 1);
+    } else if (ev.key === 'Enter') {
+      if (activeIndex >= 0 && currentOptions[activeIndex]) {
+        ev.preventDefault();
+        chooseCreator(currentOptions[activeIndex].username);
+      } else {
+        closeMenu();
+      }
+    } else if (ev.key === 'Escape') {
+      closeMenu();
+    } else if (ev.key === 'Tab') {
+      closeMenu();
+    }
+  });
+  input.addEventListener('blur', () => {
+    setTimeout(closeMenu, 140);
+  });
+})();
 
 $('search-mature').addEventListener('change', async () => {
   const want = $('search-mature').checked;

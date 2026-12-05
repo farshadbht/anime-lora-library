@@ -200,6 +200,29 @@ export class CivitaiAPI {
     return this.getJson("models", params);
   }
 
+  async searchCreators(
+    query: string,
+    limit = 15
+  ): Promise<Array<{ username: string; modelCount?: number; link?: string; image?: string }>> {
+    const cleaned = String(query || "").trim();
+    if (!cleaned) return [];
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 15, 50));
+    const params = new URLSearchParams({
+      query: cleaned.slice(0, 100),
+      limit: String(safeLimit),
+    });
+    const payload = await this.getJson("creators", params);
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    return items
+      .filter((it: any) => it && typeof it === "object" && typeof it.username === "string" && it.username.trim())
+      .map((it: any) => ({
+        username: String(it.username).trim(),
+        modelCount: typeof it.modelCount === "number" ? it.modelCount : undefined,
+        link: typeof it.link === "string" ? it.link : undefined,
+        image: typeof it.image === "string" ? it.image : undefined,
+      }));
+  }
+
   static imageAssetKey(url?: string | null): string {
     const value = String(url || "");
     const match = value.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);

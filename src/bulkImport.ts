@@ -85,6 +85,8 @@ const $ = id => document.getElementById(id);
 let entries = [];
 let seenLinks = new Set();
 let duplicateCount = 0;
+let enrichRunToken = 0;
+let queueStarted = false;
 
 function hasLatin(s) { return /[A-Za-z]/.test(s || ''); }
 function preferEnglish(text) {
@@ -129,7 +131,20 @@ function addEntry(url, title, category) {
   seenLinks.add(key);
   const isUrlTitle = !title || /^https?:\\/\\//i.test(title.trim());
   const parsed = parseTitle(isUrlTitle ? '' : title, category);
-  entries.push({ url, title: title || url, character: isUrlTitle ? '' : parsed.character, alternate: parsed.alternate, tag: parsed.tag, category: category || 'Uncategorized', selected: true, status: 'Ready', jobId: null });
+  entries.push({
+    url,
+    title: title || url,
+    character: isUrlTitle ? '' : parsed.character,
+    alternate: parsed.alternate,
+    tag: parsed.tag,
+    category: category || 'Uncategorized',
+    franchise_type: 'Anime / Manga',
+    charDirty: false,
+    catDirty: false,
+    selected: true,
+    status: 'Ready',
+    jobId: null
+  });
 }
 function parseBookmarks(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -147,15 +162,17 @@ function parseBookmarks(html) {
   const root = doc.querySelector('DL');
   if (root) walk(root, 'Uncategorized');
   render();
+  enrichEntriesWithMetadata('bookmark');
 }
 function parsePasted() {
-  entries = []; seenLinks = new Set(); duplicateCount = 0;
+  entries = []; seenLinks = new Set(); duplicateCount = 0; queueStarted = false;
   const lines = $('paste').value.split(/\\r?\\n/);
   for (const line of lines) {
     const match = line.match(/https:\\/\\/(?:www\\.)?civitai\\.(?:com|red)\\/models\\/\\d+(?:\\?[^\\s]*)?/i);
     if (match) addEntry(match[0], match[0], 'Uncategorized');
   }
   render();
+  enrichEntriesWithMetadata('paste');
 }
 function render() {
   $('preview').hidden = !entries.length;
@@ -175,10 +192,78 @@ function render() {
   });
   $('count').textContent = entries.length + ' bookmark(s) found' + (duplicateCount ? ' · ' + duplicateCount + ' duplicate(s) ignored' : '');
 }
+$('rows').addEventListener('input', event => {
+  const tr = event.target.closest('tr');
+  if (!tr) return;
+  const e = entries[Number(tr.dataset.index)];
+  if (!e) return;
+  if (event.target.classList.contains('character')) {
+    e.charDirty = true;
+    e.character = event.target.value;
+  } else if (event.target.classList.contains('category')) {
+    e.catDirty = true;
+    e.category = event.target.value;
+  }
+});
+async function enrichEntriesWithMetadata(mode) {
+  const token = ++enrichRunToken;
+  const targets = entries
+    .map((e, idx) => ({ e, idx }))
+    .filter(({ e }) => !e.character.trim() || e.category === 'Uncategorized');
+  if (!targets.length) return;
+  let resolvedCount = 0;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < targets.length && token === enrichRunToken) {
+      const current = targets[cursor++];
+      const { e, idx } = current;
+      try {
+        const res = await fetch('/resolve-civitai-metadata', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: e.url, fetch_remote: true })
+        });
+        const data = await res.json();
+        if (token !== enrichRunToken) return;
+        if (!res.ok || !data.success) continue;
+        if (data.franchise_type) e.franchise_type = data.franchise_type;
+        const tr = $('rows').children[idx];
+        if (!e.charDirty && !e.character.trim() && data.character_name) {
+          e.character = data.character_name;
+          if (tr) tr.querySelector('.character').value = data.character_name;
+        }
+        if (!e.catDirty && (!e.category || e.category === 'Uncategorized') && data.franchise) {
+          e.category = data.franchise;
+          if (tr) tr.querySelector('.category').value = data.franchise;
+        }
+        if (tr) {
+          const titleEl = tr.querySelector('td .small-meta');
+          if (titleEl && data.model_name && /^https?:\\/\\//i.test(e.title)) {
+            titleEl.textContent = data.model_name + (e.tag ? ' · ' + e.tag : '');
+          }
+          const altEl = tr.querySelector('.alt');
+          if (altEl && data.already_in_library && !altEl.textContent) {
+            altEl.textContent = 'Already in library (' + data.already_in_library.franchise + ')';
+          }
+        }
+        if (data.character_name || data.franchise) resolvedCount++;
+      } catch (_err) {
+        // ignore network lookup errors and keep editable fields intact
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(3, targets.length) }, () => worker());
+  await Promise.all(workers);
+  if (token === enrichRunToken && !queueStarted && resolvedCount > 0) {
+    const noun = mode === 'paste' ? 'link(s)' : 'bookmark(s)';
+    $('status').textContent = entries.length + ' Civitai ' + noun + ' found · Auto-recognized metadata for ' + resolvedCount + ' item(s).';
+  }
+}
 $('parse-file').onclick = async () => {
   const f = $('file').files[0];
   if (!f) { $('status').textContent = 'Choose the Chrome bookmarks HTML file first.'; return; }
   try {
+    queueStarted = false;
     parseBookmarks(await f.text());
     $('status').textContent = entries.length + ' Civitai bookmark(s) found. Check categories and names before queueing.';
   } catch (e) {
@@ -187,6 +272,8 @@ $('parse-file').onclick = async () => {
 };
 $('parse-links').onclick = () => { parsePasted(); $('status').textContent = entries.length + ' Civitai link(s) found.'; };
 $('clear').onclick = () => {
+  enrichRunToken++;
+  queueStarted = false;
   entries = []; seenLinks = new Set(); duplicateCount = 0;
   $('rows').innerHTML = ''; $('preview').hidden = true; $('status').textContent = '';
   $('paste').value = ''; $('file').value = '';
@@ -327,6 +414,7 @@ $('queue').onclick = async () => {
   const trs = [...$('rows').children];
   const selected = trs.filter(tr => tr.querySelector('.pick').checked);
   if (!selected.length) return;
+  queueStarted = true;
   $('queue').disabled = true;
   let queued = 0;
   const selectedCount = selected.length;
@@ -341,7 +429,7 @@ $('queue').onclick = async () => {
       const response = await fetch('/start-download', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: e.url, anime, character_name: character || null, franchise_type: 'Anime / Manga' })
+        body: JSON.stringify({ url: e.url, anime, character_name: character || null, franchise_type: e.franchise_type || 'Anime / Manga' })
       });
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.error || 'Could not queue');

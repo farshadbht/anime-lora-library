@@ -1,3 +1,23 @@
 {
-    "anime": []
+  "anime": [
+    {
+      "name": "Genshin Impact",
+      "type": "Video Game",
+      "characters": [
+        {
+          "id": "entry_hutao_2001",
+          "name": "Hu Tao (v1)",
+          "character_name": "Hu Tao",
+          "path": "Genshin Impact/Hu Tao",
+          "source": "https://civitai.com/models/2001?modelVersionId=9001",
+          "creator": "ExistingCreator",
+          "metadata": {
+            "source": "https://civitai.com/models/2001?modelVersionId=9001",
+            "model_id": "2001",
+            "creator": "ExistingCreator"
+          }
+        }
+      ]
+    }
+  ]
 }

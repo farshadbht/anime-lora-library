@@ -4,6 +4,7 @@ import path from "node:path";
 import express, { Request, Response } from "express";
 import multer from "multer";
 import { renderBulkImportPage } from "./src/bulkImport.js";
+import { CivitaiAPI } from "./src/civitaiApi.js";
 import { renderDownloadCenterPage } from "./src/downloadCenter.js";
 import { EMBEDDED_APP_ASSETS } from "./src/embeddedAssets.js";
 import { generateLibrary } from "./src/generateLibrary.js";
@@ -42,11 +43,14 @@ import {
   openArchiveFolder,
   removeCharacter,
   removeSafetensorsFromComfyui,
+  resolveCivitaiMetadata,
   restoreCharacter,
   runLibraryMaintenance,
   saveCivitaiApiKey,
   scanExternalModels,
   searchCivitaiModels,
+  startBatchDownloads,
+  suggestCreators,
   testCivitaiApiKey,
   updateComfyuiLoraDirectory,
   updateContentPreference,
@@ -548,10 +552,59 @@ app.post("/start-download", (req, res) => {
     if (!url || !anime) {
       throw new Error("Both the Civitai URL and franchise/source are required.");
     }
-    const jobId = DOWNLOAD_JOBS.submit((progressCallback, downloadControl) =>
-      addCharacter(url, anime, franchiseType, progressCallback, characterName, downloadControl)
+    const parsedUrl = CivitaiAPI.parseModelUrl(url);
+    const jobId = DOWNLOAD_JOBS.submit(
+      (progressCallback, downloadControl) =>
+        addCharacter(url, anime, franchiseType, progressCallback, characterName, downloadControl),
+      {
+        civitai_model_id: String(parsedUrl.modelId),
+        source_url: url,
+        franchise: anime,
+        character_name: typeof characterName === "string" ? characterName : null,
+      }
     );
     res.json({ success: true, job_id: jobId });
+  } catch (error) {
+    sendJsonError(res, error);
+  }
+});
+
+app.post("/start-batch-download", async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", NO_STORE);
+    const result = await startBatchDownloads(req.body?.items, {
+      default_anime: req.body?.default_anime,
+      default_franchise_type: req.body?.default_franchise_type,
+    });
+    res.json(result);
+  } catch (error) {
+    sendJsonError(res, error);
+  }
+});
+
+app.post("/resolve-civitai-metadata", async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", NO_STORE);
+    const result = await resolveCivitaiMetadata({
+      url: req.body?.url,
+      model: req.body?.model,
+      fallback_title: req.body?.fallback_title,
+      fetch_remote: req.body?.fetch_remote !== false,
+    });
+    res.json(result);
+  } catch (error) {
+    sendJsonError(res, error);
+  }
+});
+
+app.get("/creator-suggestions", async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", NO_STORE);
+    const result = await suggestCreators(req.query?.q, {
+      limit: Number(req.query?.limit || 15),
+      include_remote: req.query?.remote !== "0",
+    });
+    res.json(result);
   } catch (error) {
     sendJsonError(res, error);
   }
@@ -585,7 +638,12 @@ app.post("/content-preference", (req, res) => {
 app.post("/download-preferences", (req, res) => {
   try {
     res.setHeader("Cache-Control", NO_STORE);
-    const payload: { model_files?: boolean; images?: boolean; descriptions?: boolean } = {};
+    const payload: {
+      model_files?: boolean;
+      images?: boolean;
+      descriptions?: boolean;
+      open_details_after_download?: boolean;
+    } = {};
     if (typeof req.body?.model_files === "boolean") {
       payload.model_files = req.body.model_files;
     }
@@ -594,6 +652,9 @@ app.post("/download-preferences", (req, res) => {
     }
     if (typeof req.body?.descriptions === "boolean") {
       payload.descriptions = req.body.descriptions;
+    }
+    if (typeof req.body?.open_details_after_download === "boolean") {
+      payload.open_details_after_download = req.body.open_details_after_download;
     }
     res.json(updateDownloadPreferences(payload));
   } catch (error) {
